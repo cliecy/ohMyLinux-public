@@ -1,0 +1,6 @@
+com.slack.Slack	flathub
+com.vysp3r.ProtonPlus	flathub
+io.github.ryubing.Ryujinx	flathub
+io.missioncenter.MissionCenter	flathub
+it.mijorus.gearlever	flathub
+org.zotero.Zotero	flathub

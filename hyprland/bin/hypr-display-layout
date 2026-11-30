@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# 图形化调显示器排布（位置、分辨率、刷新率、缩放、旋转）：nwg-displays 的包装。
+#   hypr-display-layout          打开 nwg-displays（控制中心 / 显示器面板里的「排布」按钮）
+#   hypr-display-layout --reset  丢掉图形化的设置，回到 conf/monitors.lua 里手写的排布
+#
+# nwg-displays 默认写 ~/.config/hypr/monitors.conf，那是仓库目录，不能让它往里写。
+# 这里让它写到 ~/.local/state/hypr/monitor-layout.conf，conf/monitors.lua 在手写的几条之后读它，
+# 所以图形化调出来的结果优先，删掉这个文件（--reset）就回到手写的默认排布。
+# 用 desc:（显示器型号 + 序列号）而不是接口名，换线、换口后设置照样跟着显示器走。
+#
+# 单屏模式（hypr-monitor-solo）关掉的屏，nwg-displays 会当成「停用」写进文件，
+# 那样以后就再也打不开了。所以它退出后把 disable 行删掉，关屏只交给单屏模式管。
+set -euo pipefail
+
+state="$HOME/.local/state/hypr"
+layout="$state/monitor-layout.conf"   # 与 conf/monitors.lua 读的路径一致
+# 新版 nwg-displays 还会在旁边多写一份 Lua 版（monitor-layout.lua）。配置只读 .conf
+# （Ubuntu 上的旧版只写 .conf），这份用不上，每次清掉免得两份对不上
+layout_lua="${layout%.conf}.lua"
+mkdir -p "$state"
+touch "$layout"
+
+clean() {
+  # 去掉 disable 行；只剩注释时清空，免得留个空壳
+  sed -i '/,[[:space:]]*disable[[:space:]]*$/d' "$layout"
+  grep -qv '^\s*\(#.*\)\?$' "$layout" || : > "$layout"
+  rm -f "$layout_lua"
+}
+
+if [[ ${1:-} == --reset ]]; then
+  : > "$layout"
+  rm -f "$layout_lua"
+  hyprctl reload >/dev/null
+  notify-send -t 2500 "显示器排布" "已恢复 conf/monitors.lua 里的默认排布"
+  exit
+fi
+
+if ! command -v nwg-displays >/dev/null; then
+  if [[ -e /etc/NIXOS ]]; then
+    notify-send "显示器排布" "缺少 nwg-displays（见 nixos/modules/desktop.nix）"
+  else
+    notify-send "显示器排布" "没装 nwg-displays：sudo apt install nwg-displays"
+  fi
+  exit 1
+fi
+
+# 已经开着就切过去
+if addr=$(hyprctl -j clients | jq -er '.[] | select(.class == "nwg-displays") | .address' | head -1) && [[ -n $addr ]]; then
+  hyprctl dispatch "hl.dsp.focus({ window = \"address:$addr\" })" >/dev/null
+  exit
+fi
+
+# 让 nwg-displays 用 desc: 写配置（它自己的设置文件里的开关）
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}/nwg-displays/config"
+if [[ -f $cfg ]] && jq -e '."use-desc" != true' "$cfg" >/dev/null 2>&1; then
+  jq '."use-desc" = true' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
+fi
+
+# Hyprland 不监视这个状态文件（只在重载时读），nwg-displays 里「恢复」只改文件不重载，
+# 所以记下启动前的内容，退出后有变化就重载一次
+orig=$(cat "$layout")
+nwg-displays -m "$layout" -w "$state/nwg-workspaces.conf" || true
+# nwg-displays 每次启动都会在 ~/.config/hypr 下建空的 monitors.conf / workspaces.conf（那是仓库目录），空的就删掉
+for f in monitors.conf workspaces.conf; do
+  [[ -f ${XDG_CONFIG_HOME:-$HOME/.config}/hypr/$f && ! -s ${XDG_CONFIG_HOME:-$HOME/.config}/hypr/$f ]] && rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/$f"
+done
+
+clean
+if [[ $(cat "$layout") != "$orig" ]]; then
+  hyprctl reload >/dev/null
+fi

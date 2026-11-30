@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# Hyprland 看门狗：盯着 Hyprland 有没有「坏掉」的迹象，分级处理。
+#   hypr-watchdog            常驻检查（conf/autostart.lua 在 Hyprland 启动时运行）
+#   hypr-watchdog status     打印当前各项指标
+#   hypr-watchdog restart    保存日志后干净地重启 Hyprland（快捷键也走这里）
+#
+# 检查项和处理（2026-11-20 那次坏掉时的现场见 TROUBLESHOOTING.md）：
+#   - hyprctl 连续约 40 秒没响应：Hyprland 卡死了，保存日志后自动重启。
+#   - X11 连接卡住（XWayland 没了但 socket 还在）：弹通知问要不要重启。
+#   - fcitx5 没了或不响应、但 X11 正常：自动重启 fcitx5。
+#   - 慢性变坏（常驻内存 > 1.5GB、显卡同步报错持续增加、主线程空闲时长期高 CPU）：弹通知问要不要重启。
+# 重启用 session-switch 的 ohmylinux-session-switch hyprland（结束整个用户会话再自动登录回来），
+# 所以会关掉所有窗口；之前先请窗口关闭、再发 SIGTERM，给程序 GRACE 秒保存（见 graceful_close）。
+# 只有 Hyprland 已经完全卡死时才自动重启，其余情况都先问。
+# 不用 hyprctl reload：它修不了这些问题，还会把单屏模式之类的临时状态冲掉。
+set -uo pipefail
+
+INTERVAL=10
+HANG_LIMIT=4            # hyprctl 连续失败次数（× INTERVAL 秒）
+RSS_LIMIT_KB=1500000    # 1.5GB
+EGL_LIMIT=20            # 5 分钟内新增的显卡同步报错条数
+CPU_LIMIT=40            # 主线程 CPU 百分比
+CPU_STREAK=30           # 连续超标次数（× INTERVAL 秒 = 5 分钟）
+ASK_COOLDOWN=1800       # 选了「稍后」后多久再问
+FCITX_COOLDOWN=600
+GRACE=10                # 重启前给程序自己保存、退出的秒数
+LOOP_WINDOW=600         # 自动重启熔断窗口（秒）
+LOOP_MAX=2              # 窗口内最多自动免密重启几次，超限退回登录界面
+
+CLK_TCK=$(getconf CLK_TCK)
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hypr-watchdog"
+mkdir -p "$STATE"
+LOG="$STATE/watchdog.log"
+HLOG="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.log"
+PIDS_FILE="$STATE/client-pids"   # 每轮记下窗口进程，Hyprland 卡死后还能对它们发 SIGTERM
+LOOP_FILE="$STATE/auto-restarts" # 记录自动重启时间戳，防死循环
+
+say() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+
+# NixOS 上 Hyprland 被包了一层，进程名是 .Hyprland-wrapped（内核只留前 15 个字符）；
+# 只认 Hyprland 的话看门狗启动一分钟后就以为它退出了，自己结束
+hypr_pid() { pgrep -u "$(id -u)" -x 'Hyprland|\.Hyprland-wrapp' | head -1; }
+
+is_locked() {
+  [[ -e "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr-locked" ]] && return 0
+  pgrep -u "$(id -u)" -x hyprlock >/dev/null && return 0
+  [[ -n "${XDG_SESSION_ID:-}" ]] && \
+    [[ "$(loginctl show-session "$XDG_SESSION_ID" -p LockedHint --value 2>/dev/null)" == yes ]]
+}
+
+# 结束卡死的 Hyprland 退回 SDDM 密码界面（不触发自动免密登录）
+fallback_to_login() {
+  local hp
+  hp=$(hypr_pid)
+  [[ -n "$hp" ]] || return 0
+  say "结束 Hyprland（PID $hp）以退回登录界面"
+  kill -TERM "$hp" 2>/dev/null || true
+  for _ in 1 2 3; do
+    kill -0 "$hp" 2>/dev/null || return 0
+    sleep 1 9>&-
+  done
+  kill -KILL "$hp" 2>/dev/null || true
+}
+
+# 统计并校验熔断窗口内的自动重启次数；未超限则记录本次并返回 0
+check_and_record_auto_restart() {
+  local now cutoff count=0 ts kept=()
+  now=$(date +%s)
+  cutoff=$((now - LOOP_WINDOW))
+  if [[ -f "$LOOP_FILE" ]]; then
+    while read -r ts; do
+      [[ "$ts" =~ ^[0-9]+$ ]] && (( ts >= cutoff )) && kept+=("$ts")
+    done < "$LOOP_FILE"
+  fi
+  count=${#kept[@]}
+  if (( count >= LOOP_MAX )); then
+    printf '%s\n' "${kept[@]}" > "$LOOP_FILE"
+    return 1
+  fi
+  kept+=("$now")
+  printf '%s\n' "${kept[@]}" > "$LOOP_FILE"
+  return 0
+}
+
+save_log() {
+  local dst
+  dst="$STATE/hyprland-$(date +%Y%m%d-%H%M%S)-$1.log"
+  [[ -f "$HLOG" ]] && cp "$HLOG" "$dst" && say "已保存 Hyprland 日志到 $dst"
+  # 只留最近 10 份
+  find "$STATE" -maxdepth 1 -name 'hyprland-*.log' -printf '%T@\t%p\n' 2>/dev/null \
+    | sort -rn | tail -n +11 | cut -f2- | xargs -r rm -f
+}
+
+alive() { local p n=0; for p in "$@"; do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done; echo "$n"; }
+
+# 重启前先给程序 GRACE 秒自己收尾，再交给 session-switch 强制结束：
+#   0 秒：Hyprland 还活着就弹倒计时通知，并像点关闭按钮一样请每个窗口关闭（程序可以保存、弹「是否保存」）
+#   GRACE-4 秒：还没退的（比如关窗口只是缩到托盘的微信、QQ）发 SIGTERM，大多数程序收到会正常保存退出
+#   GRACE 秒：不再等，session-switch 结束整个会话，还赖着的最后被 SIGKILL
+# Hyprland 已经卡死时发不了关窗口请求，就直接对上次记下的窗口进程发 SIGTERM，同样等 GRACE 秒。
+graceful_close() {
+  local addrs=() pids=() p keep=() hp t hung=0
+  hp=$(hypr_pid)
+  if timeout 3 hyprctl version >/dev/null 2>&1; then
+    notify-send -u critical -a hypr-watchdog -h boolean:SWAYNC_BYPASS_DND:true -t $((GRACE * 1000)) \
+      "Hyprland ${GRACE} 秒后重启" "正在请所有窗口关闭，有没保存的内容现在保存。"
+    mapfile -t addrs < <(timeout 3 hyprctl clients -j | jq -r '.[].address')
+    mapfile -t pids < <(timeout 3 hyprctl clients -j | jq -r '.[] | select(.pid > 0) | .pid' | sort -u)
+    for p in "${addrs[@]}"; do timeout 2 hyprctl dispatch "hl.dsp.window.close({ window = \"address:$p\" })" >/dev/null 2>&1; done
+  else
+    hung=1
+    [[ -f "$PIDS_FILE" ]] && mapfile -t pids < "$PIDS_FILE"
+  fi
+  # 先过滤：只动自己的、还活着的、正整数、且不是 Hyprland 和看门狗本身的进程
+  for p in "${pids[@]}"; do
+    [[ "$p" =~ ^[1-9][0-9]*$ && "$p" != "$hp" && "$p" != "$$" && "$p" != "${BASHPID:-$$}" && -O "/proc/$p" ]] && keep+=("$p")
+  done
+  pids=("${keep[@]}")
+  if (( hung && ${#pids[@]} > 0 )); then
+    kill -TERM "${pids[@]}" 2>/dev/null
+  fi
+  say "温和关闭：请 ${#addrs[@]} 个窗口关闭，涉及 ${#pids[@]} 个进程，最多等 ${GRACE} 秒"
+  for ((t = 0; t < GRACE; t++)); do
+    (( $(alive "${pids[@]}") == 0 )) && break
+    if (( !hung && t == GRACE - 4 && ${#pids[@]} > 0 )); then
+      say "还剩 $(alive "${pids[@]}") 个进程没退，发 SIGTERM"
+      kill -TERM "${pids[@]}" 2>/dev/null
+    fi
+    sleep 1 9>&-
+  done
+  say "等待结束，剩 $(alive "${pids[@]}") 个进程"
+}
+
+restart_hyprland() {
+  local reason="$1" tag="$2" mode="${3:-manual}"
+  say "重启 Hyprland（模式：$mode，原因：$reason）"
+  save_log "$tag"
+  if [[ "$mode" == auto ]]; then
+    if is_locked; then
+      say "当前处于锁屏状态，不触发自动免密重登，改为退回登录界面"
+      graceful_close
+      fallback_to_login
+      return
+    fi
+    if ! check_and_record_auto_restart; then
+      say "${LOOP_WINDOW} 秒内已自动重启 ${LOOP_MAX} 次，触发熔断，改为退回登录界面"
+      graceful_close
+      fallback_to_login
+      return
+    fi
+  fi
+  graceful_close
+  if command -v ohmylinux-session-switch >/dev/null 2>&1; then
+    ohmylinux-session-switch hyprland 2>>"$LOG" && return
+  fi
+  sudo -n /usr/local/sbin/ohmylinux-session-switch hyprland 2>>"$LOG" && return
+  say "session-switch 不可用，改用 hyprctl dispatch 'hl.dsp.exit()' / 退回登录界面"
+  timeout 5 hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1 || fallback_to_login
+}
+
+# 弹通知问要不要重启；在后台等用户点，不挡住检查循环
+ASK_FILE="$STATE/ask-until"
+ask_restart() {
+  local reason="$1" tag="$2" now; now=$(date +%s)
+  [[ -f "$ASK_FILE" ]] && (( now < $(cat "$ASK_FILE") )) && return
+  [[ -n "${ASK_PID:-}" ]] && kill -0 "$ASK_PID" 2>/dev/null && return
+  echo $((now + ASK_COOLDOWN)) > "$ASK_FILE"
+  say "询问是否重启：$reason"
+  save_log "$tag"
+  (
+    # swaync 里点通知正文触发 default 动作，点 × 关掉；带 BYPASS_DND，勿扰时也会弹出
+    choice=$(timeout 600 notify-send -u critical -a hypr-watchdog -h boolean:SWAYNC_BYPASS_DND:true -A default="重启 Hyprland" \
+      "Hyprland 状态异常" "$reason
+点这里重启（会再确认一次），点 × 关掉。重启会关掉所有窗口。日志已存到 ~/.local/state/hypr-watchdog/")
+    [[ "$choice" == default ]] || exit 0
+    confirm=$(printf '取消\n确定重启（关掉所有窗口）\n' | fuzzel --dmenu --lines 2 --width 30 -p '重启 Hyprland？ ')
+    [[ "$confirm" == 确定* ]] && restart_hyprland "$reason（用户确认）" confirmed manual
+  ) 9>&- &
+  ASK_PID=$!
+}
+
+x11_ok() {
+  [[ -n "${DISPLAY:-}" ]] || return 0
+  local d="${DISPLAY#:}"; d="${d%%.*}"
+  [[ -S "/tmp/.X11-unix/X$d" ]] || return 0
+  command -v xdpyinfo >/dev/null 2>&1 || return 0
+  timeout 5 xdpyinfo >/dev/null 2>&1
+}
+
+fcitx_ok() {
+  pgrep -u "$(id -u)" -x fcitx5 >/dev/null || return 1
+  local s; s=$(timeout 3 fcitx5-remote 2>/dev/null)
+  [[ "$s" =~ ^[0-2]$ ]]
+}
+
+restart_fcitx() {
+  say "重启 fcitx5"
+  pkill -9 -u "$(id -u)" -x fcitx5
+  sleep 1
+  setsid fcitx5 -d --replace >/dev/null 2>&1 < /dev/null 9>&-
+  notify-send -a hypr-watchdog -h boolean:SWAYNC_BYPASS_DND:true "输入法已重启" "fcitx5 没有响应，看门狗把它重启了。"
+}
+
+# 主线程 CPU：两次采样之间的 utime+stime 增量（在当前 Shell 更新全局变量，不可放进 $(...) 子 Shell）
+cpu_prev=0 cpu_prev_t=0 cpu_pct=0
+sample_main_cpu() {
+  local p="$1" t now
+  t=$(awk -F')' '{split($NF, a, " "); print a[12] + a[13]}' "/proc/$p/task/$p/stat" 2>/dev/null)
+  if [[ ! "$t" =~ ^[0-9]+$ ]]; then cpu_pct=0; return; fi
+  now=$(date +%s%N)
+  cpu_pct=0
+  if (( cpu_prev_t > 0 && now > cpu_prev_t && t >= cpu_prev )); then
+    cpu_pct=$(( (t - cpu_prev) * 100 * 1000000000 / CLK_TCK / (now - cpu_prev_t) ))
+  fi
+  cpu_prev=$t cpu_prev_t=$now
+}
+
+egl_count() { local n; n=$(grep -c eglDupNativeFence "$HLOG" 2>/dev/null); echo "${n:-0}"; }
+
+status() {
+  local p rss; p=$(hypr_pid)
+  echo "Hyprland PID: ${p:-无}"
+  if [[ -n "$p" ]]; then
+    rss=$(awk '/VmRSS/{print $2}' "/proc/$p/status" 2>/dev/null)
+    echo "常驻内存: ${rss:-0} kB（上限 $RSS_LIMIT_KB）"
+    sample_main_cpu "$p"; sleep 2; sample_main_cpu "$p"
+    echo "主线程 CPU: ${cpu_pct}%（上限 ${CPU_LIMIT}%）"
+  fi
+  timeout 5 hyprctl version >/dev/null 2>&1 && echo "hyprctl: 正常" || echo "hyprctl: 无响应"
+  x11_ok && echo "X11: 正常" || echo "X11: 异常/卡住"
+  fcitx_ok && echo "fcitx5: 正常" || echo "fcitx5: 异常"
+  echo "显卡同步报错: $(egl_count) 条"
+}
+
+case "${1:-}" in
+  status)  status; exit ;;
+  restart)
+    # 从终端里运行时，温和关闭会连这个终端一起关掉，脚本被 SIGHUP 打断、走不到重启那一步：
+    # 先脱离终端另起一个会话再干活
+    if [[ -t 0 || -t 1 || -t 2 ]]; then
+      setsid -f "$0" restart </dev/null >/dev/null 2>&1
+      echo "已在后台开始重启 Hyprland（日志见 hypr-watchdog status）"
+      exit 0
+    fi
+    restart_hyprland "手动" manual manual; exit ;;
+  "") ;;
+  *) echo "用法：$0 [status|restart]" >&2; exit 2 ;;
+esac
+
+# 同一个 Hyprland 实例只跑一个看门狗
+exec 9>"$STATE/lock-${HYPRLAND_INSTANCE_SIGNATURE:-none}"
+flock -n 9 || exit 0
+
+say "启动，Hyprland 实例 ${HYPRLAND_INSTANCE_SIGNATURE:-?}"
+sleep 60 9>&-   # 登录后先等桌面起稳（9>&-：子进程别继承锁，否则看门狗被杀后锁还被占着）
+
+hang=0 xbad=0 fbad=0 cpu_hi=0 last_fcitx=0
+egl_hist=()
+while :; do
+  p=$(hypr_pid)
+  [[ -n "$p" ]] || { say "Hyprland 已退出，看门狗结束"; exit 0; }
+
+  if timeout 5 hyprctl version >/dev/null 2>&1; then
+    hang=0
+    timeout 3 hyprctl clients -j 2>/dev/null | jq -r '.[] | select(.pid > 0) | .pid' 2>/dev/null | sort -u > "$PIDS_FILE.tmp" \
+      && mv "$PIDS_FILE.tmp" "$PIDS_FILE"
+  else
+    hang=$((hang + 1)); say "hyprctl 无响应（第 $hang 次）"
+    if (( hang >= HANG_LIMIT )); then
+      restart_hyprland "hyprctl 连续 $((hang * INTERVAL)) 秒无响应" hang auto; exit 0
+    fi
+    sleep "$INTERVAL" 9>&-; continue
+  fi
+
+  if x11_ok; then
+    xbad=0
+    if fcitx_ok; then fbad=0; else
+      fbad=$((fbad + 1))
+      now=$(date +%s)
+      if (( fbad >= 2 && now - last_fcitx > FCITX_COOLDOWN )); then
+        restart_fcitx; last_fcitx=$now; fbad=0
+      fi
+    fi
+  else
+    xbad=$((xbad + 1)); say "X11 连接异常/卡住（第 $xbad 次）"
+    (( xbad >= 2 )) && ask_restart "XWayland 异常或卡死了：X11 程序和输入法都会受影响，需要重启 Hyprland 恢复。" xwayland
+  fi
+
+  rss=$(awk '/VmRSS/{print $2}' "/proc/$p/status" 2>/dev/null)
+  (( ${rss:-0} > RSS_LIMIT_KB )) && ask_restart "Hyprland 常驻内存 $(( ${rss:-0} / 1024 ))MB，明显不正常。" memory
+
+  egl_hist+=("$(egl_count)")
+  (( ${#egl_hist[@]} > 30 )) && egl_hist=("${egl_hist[@]:1}")
+  (( egl_hist[-1] - egl_hist[0] >= EGL_LIMIT )) && \
+    ask_restart "显卡同步报错 5 分钟内新增 $(( egl_hist[-1] - egl_hist[0] )) 条（eglDupNativeFenceFD）。" egl
+
+  sample_main_cpu "$p"
+  if (( cpu_pct > CPU_LIMIT )); then cpu_hi=$((cpu_hi + 1)); else cpu_hi=0; fi
+  (( cpu_hi >= CPU_STREAK )) && ask_restart "Hyprland 主线程连续 5 分钟 CPU 超过 ${CPU_LIMIT}%（当前 ${cpu_pct}%）。" cpu
+
+  sleep "$INTERVAL" 9>&-
+done

@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# 开机自启动程序：用 ~/.config/autostart/*.desktop，和 KDE「系统设置 → 自动启动」是同一套文件，
+# 两边改的都互通。Hyprland 本身不读这个目录，所以由这个脚本在登录时启动它们。
+#   hypr-autostart          打开设置菜单（Super+Ctrl+A）：勾选开关、添加、移除
+#   hypr-autostart run      启动所有已启用的项（conf/autostart.lua 在 Hyprland 启动时调用）
+#   hypr-autostart list     列出所有项和开关状态
+# 关掉某项是写 Hidden=true（KDE 里关掉也是这样），文件留着，随时能再打开。
+set -uo pipefail
+
+DIR="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+APPDIRS=(
+  "${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  "/etc/profiles/per-user/${USER:-$(id -un)}/share/applications"
+  "$HOME/.nix-profile/share/applications"
+  /run/current-system/sw/share/applications
+  /usr/share/applications
+  /usr/local/share/applications
+  /var/lib/snapd/desktop/applications
+  /var/lib/flatpak/exports/share/applications
+  "$HOME/.local/share/flatpak/exports/share/applications"
+)
+mkdir -p "$DIR"
+
+# 读 [Desktop Entry] 段里的一个键
+key() {
+  awk -v k="$2" '
+    /^\[/ { sec = ($0 == "[Desktop Entry]"); next }
+    sec && index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }
+  ' "$1"
+}
+
+name_of() {
+  local n; n=$(key "$1" "Name[zh_CN]"); [[ -n "$n" ]] || n=$(key "$1" Name)
+  echo "${n:-$(basename "$1" .desktop)}"
+}
+
+enabled() {
+  [[ "$(key "$1" Hidden)" != true && "$(key "$1" X-GNOME-Autostart-enabled)" != false ]]
+}
+
+# OnlyShowIn / NotShowIn 只和主桌面比（conf/env.lua 把 XDG_CURRENT_DESKTOP 设成了 Hyprland:KDE
+# 以便 Electron 用 KWallet，不能因此把 OnlyShowIn=KDE 的 KDE 自启动项也在 Hyprland 里拉起）
+for_this_desktop() {
+  local only not cur
+  only=$(key "$1" OnlyShowIn) not=$(key "$1" NotShowIn)
+  cur="${XDG_CURRENT_DESKTOP:-Hyprland}"
+  cur="${cur%%:*}"
+  if [[ -n "$not" && ";$not;" == *";$cur;"* ]]; then return 1; fi
+  [[ -z "$only" ]] && return 0
+  [[ ";$only;" == *";$cur;"* ]]
+}
+
+set_hidden() {  # $1 文件 $2 true|false
+  if grep -q '^Hidden=' "$1"; then
+    sed -i "s/^Hidden=.*/Hidden=$2/" "$1"
+  else
+    sed -i "/^\[Desktop Entry\]/a Hidden=$2" "$1"
+  fi
+  if [[ "$2" == false ]]; then
+    sed -i 's/^X-GNOME-Autostart-enabled=false/X-GNOME-Autostart-enabled=true/' "$1"
+  fi
+}
+
+run() {
+  local f exec tryexec
+  for f in "$DIR"/*.desktop; do
+    [[ -f "$f" ]] || continue
+    if ! enabled "$f" || ! for_this_desktop "$f"; then continue; fi
+    tryexec=$(key "$f" TryExec)
+    [[ -n "$tryexec" ]] && ! command -v "$tryexec" >/dev/null && continue
+    exec=$(key "$f" Exec)
+    [[ -n "$exec" ]] || continue
+    # 去掉 %u %f 之类的占位符
+    exec=$(sed -E 's/ ?%[a-zA-Z]//g' <<< "$exec")
+    echo "启动 $(name_of "$f")：$exec"
+    setsid sh -c "$exec" >/dev/null 2>&1 < /dev/null &
+  done
+}
+
+list() {
+  local f
+  for f in "$DIR"/*.desktop; do
+    [[ -f "$f" ]] || continue
+    if enabled "$f"; then printf '开  '; else printf '关  '; fi
+    printf '%s  (%s)\n' "$(name_of "$f")" "$(basename "$f")"
+  done
+}
+
+pick() { fuzzel --dmenu --width 50 --lines 15 -p "$1 "; }
+
+add_menu() {
+  local d f n
+  declare -A by_name=()
+  for d in "${APPDIRS[@]}"; do
+    for f in "$d"/*.desktop; do
+      [[ -f "$f" ]] || continue
+      [[ "$(key "$f" NoDisplay)" == true || "$(key "$f" Type)" != Application ]] && continue
+      n=$(name_of "$f")
+      [[ -n "${by_name[$n]:-}" ]] || by_name[$n]=$f
+    done
+  done
+  n=$(printf '%s\n' "${!by_name[@]}" | sort | pick "添加自启动")
+  [[ -n "$n" && -n "${by_name[$n]:-}" ]] || return
+  f="$DIR/$(basename "${by_name[$n]}")"
+  cp "${by_name[$n]}" "$f"
+  set_hidden "$f" false
+  notify-send -a 自启动 "已添加自启动" "$n（下次登录生效）"
+}
+
+remove_menu() {
+  local f lines=() n
+  declare -A by_line=()
+  for f in "$DIR"/*.desktop; do
+    [[ -f "$f" ]] || continue
+    n="$(name_of "$f")  ($(basename "$f"))"
+    by_line[$n]=$f; lines+=("$n")
+  done
+  ((${#lines[@]})) || { notify-send -a 自启动 "还没有自启动项"; return; }
+  n=$(printf '%s\n' "${lines[@]}" | pick "移除（删文件）")
+  [[ -n "$n" && -n "${by_line[$n]:-}" ]] || return
+  rm -f "${by_line[$n]}"
+  notify-send -a 自启动 "已移除" "$n"
+}
+
+menu() {
+  local f n choice
+  while :; do
+    declare -A by_line=()
+    local lines=()
+    for f in "$DIR"/*.desktop; do
+      [[ -f "$f" ]] || continue
+      if enabled "$f"; then n="●  $(name_of "$f")"; else n="○  $(name_of "$f")"; fi
+      by_line[$n]=$f; lines+=("$n")
+    done
+    choice=$(printf '%s\n' "${lines[@]}" "＋ 添加程序…" "－ 移除程序…" | pick "自启动（● 开 ○ 关，回车切换）")
+    case "$choice" in
+      "") return ;;
+      "＋ 添加程序…") add_menu ;;
+      "－ 移除程序…") remove_menu ;;
+      *)
+        f="${by_line[$choice]:-}"; [[ -n "$f" ]] || return
+        if enabled "$f"; then set_hidden "$f" true; else set_hidden "$f" false; fi
+        ;;
+    esac
+    unset by_line
+  done
+}
+
+case "${1:-menu}" in
+  menu) menu ;;
+  run)  run ;;
+  list) list ;;
+  *) echo "用法：$0 [menu|run|list]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""waybar 的 custom/ws-other：在每块屏的顶栏上显示「另一块屏上有哪些工作区」。
+
+本屏的工作区由 waybar 自带的 hyprland/workspaces（all-outputs: false）显示，
+这里补上另一块屏的，用箭头标出那块屏在左边还是右边，每个工作区后面跟着里面窗口的图标。
+窗口图标和 hyprland/workspaces 共用 ~/.config/waybar/ws-icons.json。
+监听 Hyprland 的事件 socket，有变化就重画；单屏（另一块关了）时输出空，模块自动隐藏。
+"""
+import html
+import json
+import os
+import re
+import select
+import socket
+import subprocess
+import sys
+import time
+
+OUTPUT = os.environ.get("WAYBAR_OUTPUT_NAME", "")
+ICONS_FILE = os.path.expanduser("~/.config/waybar/ws-icons.json")
+FG, ACCENT, MUTED = "#c0caf5", "#7aa2f7", "#737aa2"
+EVENTS = (b"workspace", b"focusedmon", b"openwindow", b"closewindow", b"movewindow",
+          b"moveworkspace", b"createworkspace", b"destroyworkspace", b"monitor",
+          b"renameworkspace", b"windowtitle", b"windowtitlev2")
+
+
+def load_icons():
+    try:
+        with open(ICONS_FILE) as f:
+            cfg = json.load(f)["hyprland/workspaces"]
+    except (OSError, ValueError, KeyError):
+        return [], ""
+    # 和 waybar 一样：规则拿去在「class<类名> title<标题>」这串字符里搜，
+    # 所以 class<(a|b)> 就是类名精确等于 a 或 b
+    rules = []
+    for k, icon in cfg.get("window-rewrite", {}).items():
+        try:
+            rules.append((re.compile(k), icon))
+        except re.error:
+            continue
+    return rules, cfg.get("window-rewrite-default", "")
+
+
+RULES, DEFAULT_ICON = load_icons()
+
+
+def icon_for(client):
+    repr_ = f"class<{client.get('class', '')}> title<{client.get('title', '')}>"
+    for rx, icon in RULES:
+        if rx.search(repr_):
+            return icon
+    return DEFAULT_ICON
+
+
+def hypr(what):
+    try:
+        return json.loads(subprocess.run(["hyprctl", what, "-j"], capture_output=True,
+                                         text=True, timeout=2).stdout)
+    except (subprocess.SubprocessError, ValueError):
+        return []
+
+
+def render():
+    monitors = [m for m in hypr("monitors") if not m.get("disabled")]
+    me = next((m for m in monitors if m["name"] == OUTPUT), None)
+    others = [m for m in monitors if m["name"] != OUTPUT]
+    if me is None or not others:
+        return {"text": "", "tooltip": ""}
+    clients = hypr("clients")
+    workspaces = hypr("workspaces")
+    parts, tips = [], []
+    for other in others:
+        arrow = "" if other["x"] < me["x"] else ""
+        shown = other["activeWorkspace"]["id"]
+        ids = sorted(w["id"] for w in workspaces if w["monitor"] == other["name"] and w["id"] > 0)
+        items, tip_lines = [], []
+        for wid in ids:
+            wins = [c for c in clients if c["workspace"]["id"] == wid and c.get("mapped", True)]
+            icons = " ".join(icon_for(c) for c in wins)
+            label = str(wid % 10) if wid <= 10 else str(wid)
+            body = f"<b>{label}</b>" + (f" {icons}" if icons else "")
+            if wid == shown:
+                items.append(f"<span color='{FG}' underline='single' underline_color='{FG}'>{body}</span>")
+            else:
+                items.append(f"<span color='{MUTED}'>{body}</span>")
+            titles = "\n".join(f"    {icon_for(c)}  {html.escape(c['title'][:60])}" for c in wins) or "    （空）"
+            tip_lines.append(f"<b>{wid}</b>{' · 正在显示' if wid == shown else ''}\n{titles}")
+        side = "左" if other["x"] < me["x"] else "右"
+        parts.append(f"<span color='{MUTED}'>{arrow}</span>  " + "   ".join(items))
+        tips.append(f"<span color='{ACCENT}'><b>{side}边那块屏（{other['name']}）</b></span>\n"
+                    + "\n".join(tip_lines) + "\n\n点击：焦点移到那块屏")
+    return {"text": "   ".join(parts), "tooltip": "\n\n".join(tips), "class": "has-other"}
+
+
+def emit(last=[None]):
+    out = json.dumps(render(), ensure_ascii=False)
+    if out != last[0]:
+        print(out, flush=True)
+        last[0] = out
+
+
+def socket_path():
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()),
+                        "hypr", sig, ".socket2.sock")
+
+
+def main():
+    ppid = os.getppid()
+    emit()
+    while True:
+        if os.getppid() != ppid:
+            return
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.connect(socket_path())
+                buf = b""
+                while True:
+                    # waybar 重启后旧进程收不到 SIGPIPE（没事件就不写），自己看父进程还在不在
+                    ready = select.select([s], [], [], 5)[0]
+                    if os.getppid() != ppid:
+                        return
+                    if not ready:
+                        continue
+                    data = s.recv(4096)
+                    if not data:
+                        break
+                    buf += data
+                    *lines, buf = buf.split(b"\n")
+                    if not any(l.startswith(EVENTS) for l in lines):
+                        continue
+                    # 一个动作常连着发好几个事件，攒 50ms 再画一次
+                    while select.select([s], [], [], 0.05)[0]:
+                        more = s.recv(4096)
+                        if not more:
+                            break
+                        buf += more
+                        buf = buf.rsplit(b"\n", 1)[-1]
+                    emit()
+        except OSError:
+            if os.getppid() != ppid:
+                return
+            time.sleep(2)
+            emit()
+            continue
+        if os.getppid() != ppid:
+            return
+        time.sleep(1)
+        emit()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, BrokenPipeError):
+        sys.exit(0)

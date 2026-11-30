@@ -1,0 +1,14 @@
+#!/bin/sh
+# 从 Hyprland 直接切到 KDE / Gaming Mode：hypr-session-switch kde|gaming
+if command -v ohmylinux-session-switch >/dev/null 2>&1; then
+  ohmylinux-session-switch "$1" 2>/dev/null && exit 0
+fi
+if sudo -n /usr/local/sbin/ohmylinux-session-switch "$1" 2>/dev/null; then
+  exit 0
+fi
+if [ -e /etc/NIXOS ]; then
+  notify-send -u critical "切换会话失败" "请确认已启用 nixos/modules/gaming-and-sessions.nix（且当前会话未锁屏）"
+else
+  notify-send -u critical "切换会话失败" "先运行 ~/ohMyLinux/session-switch/install.sh（且当前会话未锁屏）"
+fi
+exit 1

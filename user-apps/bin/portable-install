@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# 把任意散装绿色目录、压缩包 (.tar.gz/.tar.xz/.tgz/.zip) 或 .AppImage 收口安装到 ~/.local/opt/<app>：
+#   1. 解压或移入 ~/.local/opt/<app>/（保留用户态写权限，软件内置热更新可直接原位生效）
+#   2. 生成 ~/.local/bin/<app> 启动脚本（NixOS 下自动套 steam-run FHS 环境）
+#   3. 自动提取图标（支持直接从 Electron 的 resources/app.asar 解出高清图标）并写入 ~/.local/share/applications/<app>.desktop
+#   4. 登记到 ~/.local/opt/manifest.tsv，供 backup.sh 对称记录到 snapshot/packages/portable-apps.txt
+#
+# 用法：
+#   portable-install [--move] <目录 | 压缩包 | .AppImage> [应用ID]
+set -euo pipefail
+[[ $EUID -ne 0 ]] || { echo "请以普通用户运行 portable-install，不要加 sudo" >&2; exit 1; }
+
+MOVE_SRC=0
+if [[ "${1:-}" == "--move" ]]; then
+  MOVE_SRC=1
+  shift
+fi
+
+SRC="${1:-}"
+SLUG="${2:-}"
+if [[ -z "$SRC" || "$SRC" == "-h" || "$SRC" == "--help" ]]; then
+  cat <<'EOF'
+用法：portable-install [--move] <目录 | .tar.gz/.tar.xz/.tgz/.zip | .AppImage> [应用ID]
+
+示例：
+  portable-install ./Antigravity-x64
+  portable-install --move ~/Downloads/Antigravity-x64 antigravity
+  portable-install ~/Downloads/SomeTool-linux-x64.tar.gz sometool
+EOF
+  [[ -n "$SRC" ]] && exit 0
+  exit 2
+fi
+
+[[ -e "$SRC" ]] || { echo "找不到输入路径: $SRC" >&2; exit 1; }
+SRC_ABS="$(readlink -f "$SRC")"
+
+# 自动推断干净的小写应用 ID（去掉 -x64 / -linux-amd64 / 版本号后缀）
+if [[ -z "$SLUG" ]]; then
+  base="$(basename "$SRC_ABS")"
+  base="${base%.tar.gz}"; base="${base%.tar.xz}"; base="${base%.tar.zst}"
+  base="${base%.tgz}"; base="${base%.zip}"; base="${base%.AppImage}"; base="${base%.appimage}"
+  SLUG="$(printf '%s' "$base" \
+    | sed -E 's/[-_](linux|x64|x86_64|amd64|arm64|v?[0-9]+(\.[0-9]+)+).*$//I' \
+    | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9-' '-')"
+  SLUG="${SLUG#-}"; SLUG="${SLUG%-}"
+fi
+[[ -n "$SLUG" ]] || { echo "无法自动推断应用 ID，请在第二个参数手动指定" >&2; exit 1; }
+# 应用 ID 会拼进 rm -rf 的路径：只允许小写字母数字开头、不含斜杠和 ..，否则 ".." 会删掉整个 ~/.local
+if [[ ! "$SLUG" =~ ^[a-z0-9][a-z0-9._-]*$ || "$SLUG" == *..* ]]; then
+  echo "应用 ID 不合法: $SLUG（只能用小写字母、数字、点、下划线、连字符，且以字母或数字开头）" >&2
+  exit 1
+fi
+
+OPT_ROOT="$HOME/.local/opt"
+DST="$OPT_ROOT/$SLUG"
+BIN_DIR="$HOME/.local/bin"
+APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps"
+mkdir -p "$OPT_ROOT" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
+
+# 先在同一文件系统的暂存目录里把新版本完整准备好，成功后才替换旧目录：
+# 解压失败不会丢掉正在用的旧版本，源路径就在旧目录里时也不会被提前删掉
+stage="$(mktemp -d "$OPT_ROOT/.$SLUG.XXXXXX")"
+NEW="$stage/app"
+cleanup() { rm -rf "$stage"; }
+trap cleanup EXIT
+
+if [[ -d "$SRC_ABS" ]]; then
+  if (( MOVE_SRC )); then
+    mv "$SRC_ABS" "$NEW"
+  else
+    cp -a "$SRC_ABS" "$NEW"
+  fi
+elif [[ "$SRC_ABS" =~ \.(AppImage|appimage)$ ]]; then
+  mkdir -p "$NEW"
+  if (( MOVE_SRC )); then
+    mv "$SRC_ABS" "$NEW/$SLUG.AppImage"
+  else
+    cp -a "$SRC_ABS" "$NEW/$SLUG.AppImage"
+  fi
+  chmod +x "$NEW/$SLUG.AppImage"
+else
+  mkdir "$stage/extract"
+  case "$SRC_ABS" in
+    *.zip) unzip -q "$SRC_ABS" -d "$stage/extract" ;;
+    *)     tar -xf "$SRC_ABS" -C "$stage/extract" ;;
+  esac
+  shopt -s dotglob nullglob
+  entries=("$stage/extract"/*)
+  shopt -u dotglob nullglob
+  (( ${#entries[@]} )) || { echo "压缩包是空的: $SRC_ABS" >&2; exit 1; }
+  if (( ${#entries[@]} == 1 )) && [[ -d "${entries[0]}" ]]; then
+    mv "${entries[0]}" "$NEW"
+  else
+    mv "$stage/extract" "$NEW"
+  fi
+  (( MOVE_SRC )) && rm -f "$SRC_ABS"
+fi
+
+rm -rf "$DST"
+mv "$NEW" "$DST"
+
+# 查找主可执行文件
+EXEC_BIN=""
+for cand in "$DST/$SLUG" "$DST/$SLUG.AppImage" "$DST/${SLUG^}"; do
+  if [[ -f "$cand" && -x "$cand" ]]; then
+    EXEC_BIN="$cand"
+    break
+  fi
+done
+if [[ -z "$EXEC_BIN" ]]; then
+  EXEC_BIN="$(find "$DST" -maxdepth 1 -type f -executable \
+    ! -name '*.so*' ! -name 'chrome-sandbox' ! -name 'chrome_crashpad_handler' \
+    | head -n1 || true)"
+fi
+[[ -n "$EXEC_BIN" ]] || { echo "未在 $DST 顶层找到主可执行文件，请检查目录结构" >&2; exit 1; }
+
+# 解析元数据并提取图标（优先读取 Electron 的 resources/app.asar 与 app-update.yml）
+NAME="${SLUG^}"
+COMMENT="User-installed application ($SLUG)"
+VERSION="-"
+WM_CLASS="$SLUG"
+UPDATE_URL="-"
+ICON_VALUE="application-x-executable"
+
+if [[ "$SLUG" == "antigravity" ]]; then
+  UPDATE_URL="https://antigravity.google/download"
+elif [[ -f "$DST/resources/app-update.yml" ]]; then
+  UPDATE_URL="$(awk '/^url:/{print $2; exit}' "$DST/resources/app-update.yml" || echo "-")"
+fi
+
+if [[ -f "$DST/resources/app.asar" ]]; then
+  meta="$(python3 - "$DST/resources/app.asar" "$ICON_DIR/$SLUG.png" <<'PY'
+import json, pathlib, struct, sys
+
+asar_path = pathlib.Path(sys.argv[1])
+icon_out = pathlib.Path(sys.argv[2])
+name = comment = version = wm = ""
+has_icon = "0"
+try:
+    with asar_path.open("rb") as f:
+        _, header_size, _, str_len = struct.unpack("<IIII", f.read(16))
+        data_offset = 8 + header_size
+        hdr = json.loads(f.read(str_len).decode("utf-8"))
+        files = hdr.get("files", {})
+        if "package.json" in files:
+            pkg_entry = files["package.json"]
+            f.seek(data_offset + int(pkg_entry["offset"]))
+            pkg = json.loads(f.read(pkg_entry["size"]).decode("utf-8"))
+            name = pkg.get("productName") or pkg.get("name") or ""
+            wm = pkg.get("name") or ""
+            version = pkg.get("version") or ""
+            comment = pkg.get("description") or ""
+        for icon_key in ("icon.png", "app.png", "logo.png"):
+            if icon_key in files and "offset" in files[icon_key]:
+                ic = files[icon_key]
+                f.seek(data_offset + int(ic["offset"]))
+                icon_out.write_bytes(f.read(ic["size"]))
+                has_icon = "1"
+                break
+except Exception:
+    pass
+print("\t".join(x.replace("\t", " ").replace("\n", " ") for x in (name, wm, version, comment, has_icon)))
+PY
+)"
+  IFS=$'\t' read -r m_name m_wm m_ver m_comm m_icon <<< "$meta"
+  [[ -n "$m_name" ]] && NAME="$m_name"
+  [[ -n "$m_wm" ]] && WM_CLASS="$m_wm"
+  [[ -n "$m_ver" ]] && VERSION="$m_ver"
+  [[ -n "$m_comm" ]] && COMMENT="$m_comm"
+  [[ "$m_icon" == "1" ]] && ICON_VALUE="$ICON_DIR/$SLUG.png"
+fi
+
+if [[ "$ICON_VALUE" == "application-x-executable" ]]; then
+  found_icon="$(find "$DST" -maxdepth 2 -type f \( -iname '*.png' -o -iname '*.svg' \) | head -n1 || true)"
+  if [[ -n "$found_icon" ]]; then
+    ext="${found_icon##*.}"
+    cp -a "$found_icon" "$ICON_DIR/$SLUG.$ext"
+    ICON_VALUE="$ICON_DIR/$SLUG.$ext"
+  fi
+fi
+
+# NixOS 非 FHS 兼容：把解包目录内写死 #!/bin/bash 的内部脚本头改为 #!/usr/bin/env bash
+if [[ -e /etc/NIXOS ]]; then
+  grep -rlZ '^#! */bin/bash' "$DST" 2>/dev/null \
+    | xargs -0r sed -i '1s|^#! */bin/bash|#!/usr/bin/env bash|' || true
+fi
+
+# 生成跨 Kubuntu / NixOS 通用的命令入口
+# NixOS 下通过 steam-run 提供完整 FHS；若为带 chrome-sandbox 的绿色 Electron 包，
+# 在 steam-run (bwrap) 容器内需加 --no-sandbox 避免非 root SUID helper 校验失败。
+cat > "$BIN_DIR/$SLUG" <<EOF
+#!/usr/bin/env bash
+if [[ -e /etc/NIXOS ]]; then
+  [[ -z "\${NIX_LD:-}" && -r /etc/set-environment ]] && . /etc/set-environment
+  if command -v steam-run >/dev/null 2>&1; then
+    extra_flags=()
+    if [[ -e "$DST/chrome-sandbox" ]]; then
+      extra_flags+=(--no-sandbox --ozone-platform-hint=auto)
+    fi
+    exec steam-run "$EXEC_BIN" "\${extra_flags[@]}" "\$@"
+  fi
+fi
+exec "$EXEC_BIN" "\$@"
+EOF
+chmod +x "$BIN_DIR/$SLUG"
+
+# 生成桌面启动器图标
+cat > "$APP_DIR/$SLUG.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$NAME
+Comment=$COMMENT
+Exec=$BIN_DIR/$SLUG %U
+Icon=$ICON_VALUE
+Terminal=false
+StartupNotify=true
+StartupWMClass=$WM_CLASS
+Categories=Development;Utility;
+EOF
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" 2>/dev/null || true
+
+# 登记到 ~/.local/opt/manifest.tsv 供 backup.sh 记录
+MANIFEST="$OPT_ROOT/manifest.tsv"
+touch "$MANIFEST"
+tmp_m="$(mktemp)"
+{ grep -v "^${SLUG}	" "$MANIFEST" 2>/dev/null || true; printf '%s\t%s\t%s\t%s\n' "$SLUG" "$NAME" "$VERSION" "$UPDATE_URL"; } \
+  | sort -u > "$tmp_m"
+chmod 644 "$tmp_m"
+mv "$tmp_m" "$MANIFEST"
+
+echo "已安装 $NAME ($VERSION)："
+echo "  目录: $DST"
+echo "  命令: $BIN_DIR/$SLUG"
+echo "  桌面: $APP_DIR/$SLUG.desktop"

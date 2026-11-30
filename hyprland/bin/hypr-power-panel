@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+# 电源面板（Super+Esc，或点顶栏右上角电源图标）。全屏变暗，中间一排大按钮。
+#   L 锁屏  S 睡眠  E 注销  R 重启  P 关机        K 切到 KDE  G 切到 Gaming Mode  H 重启 Hyprland
+# 注销、重启、关机、切会话要按两次（第一次按钮变红提示「再按一次」），防误触。
+# 方向键 / Tab 移动，回车确认，Esc 或点空白处关闭。公共部分在 ../lib/hyprpanel.py。
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from hyprpanel import BIN, GLib, Gdk, Gtk, LayerPanel, label, main, set_class, spawn  # noqa: E402
+
+# 图标, 名称, 按键, 命令, 是否要二次确认
+MAIN = [
+    ("", "锁屏", "L", ["loginctl", "lock-session"], False),
+    ("", "睡眠", "S", ["systemctl", "suspend"], False),
+    ("", "注销", "E", ["hyprctl", "dispatch", "hl.dsp.exit()"], True),
+    ("", "重启", "R", ["systemctl", "reboot"], True),
+    ("", "关机", "P", ["systemctl", "poweroff"], True),
+]
+EXTRA = [
+    ("", "切到 KDE", "K", [f"{BIN}/hypr-session-switch", "kde"], True),
+    ("", "Gaming Mode", "G", [f"{BIN}/hypr-session-switch", "gaming"], True),
+    ("", "重启 Hyprland", "H", [f"{BIN}/hypr-watchdog", "restart"], True),
+]
+
+
+class PowerButton(Gtk.Button):
+    def __init__(self, panel, icon, name, key, cmd, confirm, small=False):
+        super().__init__()
+        self.panel, self.name, self.cmd, self.confirm = panel, name, cmd, confirm
+        self.armed = False
+        self.get_style_context().add_class("power")
+        if confirm:
+            self.get_style_context().add_class("danger")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6 if not small else 3)
+        self.icon = label(icon, "powericon", xalign=0.5)
+        if small:
+            self.icon.set_markup(f"<span size='70%'>{icon}</span>")
+        self.text = label(name, "powername", xalign=0.5)
+        box.pack_start(self.icon, False, False, 0)
+        box.pack_start(self.text, False, False, 0)
+        box.pack_start(label(key, "powerkey", xalign=0.5), False, False, 0)
+        self.add(box)
+        self.connect("clicked", lambda *_: self.activate_action())
+
+    def activate_action(self):
+        if self.confirm and not self.armed:
+            self.panel.disarm_all()
+            self.armed = True
+            self.text.set_text("再按一次")
+            set_class(self, "armed", True)
+            GLib.timeout_add_seconds(3, self.disarm)
+            return
+        if os.environ.get("HYPR_POWER_DRYRUN"):  # 测试用：只打印不执行
+            print("would run:", self.cmd, flush=True)
+        else:
+            spawn(self.cmd)
+        self.panel.quit()
+
+    def disarm(self):
+        self.armed = False
+        self.text.set_text(self.name)
+        set_class(self, "armed", False)
+        return False
+
+
+class Panel(LayerPanel):
+    def __init__(self):
+        super().__init__("hypr-power-panel", halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+                         margins=(0, 0, 0, 0), dim=True, width=None)
+        prov = Gtk.CssProvider()
+        prov.load_from_data(b"""
+            .panel { background: transparent; border: none; padding: 0; }
+            button.power.armed { border-color: #f7768e; background: alpha(#f7768e, 0.18); }
+            button.power.armed .powername, button.power.armed .powericon { color: #f7768e; }
+            button.power.small { padding: 12px 18px; min-width: 120px; border-radius: 14px; }
+            button.power.small .powericon { font-size: 22px; }
+            .hint { color: #a9b1d6; font-size: 12px; }
+        """)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.card.set_spacing(22)
+        self.buttons = {}
+
+        row = Gtk.Box(spacing=18, halign=Gtk.Align.CENTER)
+        for spec in MAIN:
+            b = PowerButton(self, *spec)
+            self.buttons[spec[2]] = b
+            row.pack_start(b, False, False, 0)
+        self.card.pack_start(row, False, False, 0)
+
+        row2 = Gtk.Box(spacing=14, halign=Gtk.Align.CENTER)
+        for spec in EXTRA:
+            b = PowerButton(self, *spec, small=True)
+            b.get_style_context().add_class("small")
+            self.buttons[spec[2]] = b
+            row2.pack_start(b, False, False, 0)
+        self.card.pack_start(row2, False, False, 0)
+        self.card.pack_start(label("按字母键直接执行 · 方向键选择 · Esc 关闭", "hint", xalign=0.5), False, False, 0)
+        self.buttons["L"].grab_focus()
+
+    def disarm_all(self):
+        for b in self.buttons.values():
+            if b.armed:
+                b.disarm()
+
+    def on_key(self, ev):
+        key = Gdk.keyval_name(ev.keyval) or ""
+        b = self.buttons.get(key.upper()) if len(key) == 1 else None
+        if b:
+            b.grab_focus()
+            b.activate_action()
+            return True
+        return False
+
+
+if __name__ == "__main__":
+    sys.exit(main("hypr-power-panel", Panel))

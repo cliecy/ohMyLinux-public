@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Steam Gaming Mode
+Comment=Steam 手柄界面（gamescope 独立会话）
+Exec=/usr/bin/gamescope-session-plus steam
+Type=Application
+DesktopNames=gamescope

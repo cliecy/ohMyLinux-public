@@ -1,0 +1,9 @@
+# MAA 连接配置：通过 adb 连 Waydroid 容器。
+[connection]
+adb_path = "adb"
+address = "192.168.240.112:5555"  # Waydroid 网桥默认网段，实际地址由 maa-task 自动从 waydroid status 读取
+config = "Waydroid"
+
+[instance_options]
+# Waydroid 下 MaaTouch 最稳；不行再换成 "ADB"。
+touch_mode = "MaaTouch"

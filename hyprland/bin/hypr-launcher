@@ -1,0 +1,7 @@
+#!/bin/sh
+# App launcher: wofi (GTK, supports fcitx5 Chinese input) if installed, else fuzzel
+if command -v wofi >/dev/null; then
+  pkill -x wofi || exec wofi --show drun
+else
+  pkill -x fuzzel || exec fuzzel
+fi

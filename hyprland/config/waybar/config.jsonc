@@ -1,0 +1,159 @@
+{
+  "include": ["~/.config/waybar/ws-icons.json"],
+  "reload_style_on_change": true,
+  "layer": "top",
+  "position": "top",
+  "spacing": 0,
+  "height": 26,
+  "modules-left": [
+    "custom/logo",
+    "hyprland/workspaces",
+    "custom/ws-other"
+  ],
+  "modules-center": [
+    "clock"
+  ],
+  "modules-right": [
+    "tray",
+    "custom/idle",
+    "bluetooth",
+    "network",
+    "custom/monitor",
+    "pulseaudio",
+    "cpu",
+    "memory",
+    "battery",
+    "custom/notification",
+    "custom/power"
+  ],
+  "hyprland/workspaces": {
+    "on-click": "activate",
+    "all-outputs": false,
+    "format": "<b>{icon}</b> {windows}",
+    "format-window-separator": " ",
+    "window-rewrite-empty": "",
+    "format-icons": { "10": "0" }
+  },
+  "custom/ws-other": {
+    "exec": "~/.local/bin/hypr-waybar-other-ws",
+    "return-type": "json",
+    "restart-interval": 2,
+    "escape": false,
+    "on-click": "hyprctl dispatch 'hl.dsp.focus({ monitor = \"+1\" })'"
+  },
+  "custom/logo": {
+    "format": "",
+    "tooltip-format": "Launcher (Super+Space)",
+    "on-click": "~/.local/bin/hypr-launcher"
+  },
+  "clock": {
+    "format": "{:%m月%d日 %a  %H:%M}",
+    "tooltip-format": "{:%Y-%m-%d 第%V周}\n点击打开日历",
+    "on-click": "~/.local/bin/hypr-calendar-panel"
+  },
+  "cpu": {
+    "interval": 5,
+    "format": "  {usage}%",
+    "on-click": "alacritty -e btop"
+  },
+  "memory": {
+    "interval": 5,
+    "format": "  {percentage}%",
+    "on-click": "alacritty -e btop"
+  },
+  "battery": {
+    "states": {
+      "warning": 25,
+      "critical": 12
+    },
+    "format": "{icon}  {capacity}%",
+    "format-charging": "  {capacity}%",
+    "format-plugged": "  {capacity}%",
+    "format-icons": ["", "", "", "", ""],
+    "tooltip-format": "{timeTo}\n功率: {power:.1f}W"
+  },
+  "network": {
+    "format-icons": [
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "format-wifi": "{icon}",
+    "format-ethernet": "",
+    "format-disconnected": "",
+    "tooltip-format-wifi": "{essid} ({signalStrength}%)\n⇣{bandwidthDownBytes}  ⇡{bandwidthUpBytes}",
+    "tooltip-format-ethernet": "{ifname} {ipaddr}\n⇣{bandwidthDownBytes}  ⇡{bandwidthUpBytes}",
+    "interval": 3,
+    "on-click": "~/.local/bin/hypr-quick-panel",
+    "on-click-right": "kcmshell6 kcm_networkmanagement"
+  },
+  "bluetooth": {
+    "format": "",
+    "format-disabled": "",
+    "format-connected": " {num_connections}",
+    "tooltip-format": "{controller_alias}\n{num_connections} 台已连接\n左键控制中心 · 右键蓝牙设置",
+    "on-click": "~/.local/bin/hypr-quick-panel",
+    "on-click-right": "kcmshell6 kcm_bluetooth"
+  },
+  "pulseaudio": {
+    "format": "{icon}",
+    "format-muted": "",
+    "format-icons": {
+      "default": [
+        "",
+        "",
+        ""
+      ]
+    },
+    "tooltip-format": "{desc}: {volume}%\n左键控制中心（Super+A）· 右键静音 · 中键 pavucontrol",
+    "scroll-step": 5,
+    "on-click": "~/.local/bin/hypr-quick-panel",
+    "on-click-middle": "pavucontrol",
+    "on-click-right": "swayosd-client --output-volume mute-toggle"
+  },
+  "custom/monitor": {
+    "format": "",
+    "tooltip-format": "显示器面板：输入源、亮度、音量\n左键打开 · 滚轮调两台亮度",
+    "on-click": "~/.local/bin/hypr-ddc-panel",
+    "on-scroll-up": "~/.local/bin/hypr-ddc bright both +5",
+    "on-scroll-down": "~/.local/bin/hypr-ddc bright both -5"
+  },
+  "custom/notification": {
+    "format": "{icon}",
+    "format-icons": {
+      "notification": "<sup> ●</sup>",
+      "none": "",
+      "dnd-notification": "<sup> ●</sup>",
+      "dnd-none": "",
+      "inhibited-notification": "<sup> ●</sup>",
+      "inhibited-none": "",
+      "dnd-inhibited-notification": "<sup> ●</sup>",
+      "dnd-inhibited-none": ""
+    },
+    "tooltip-format": "{} 条通知\n左键通知中心（Super+N）· 右键勿扰",
+    "return-type": "json",
+    "exec-if": "which swaync-client",
+    "exec": "swaync-client -swb",
+    "on-click": "swaync-client -t -sw",
+    "on-click-right": "swaync-client -d -sw",
+    "escape": true
+  },
+  "tray": {
+    "icon-size": 14,
+    "spacing": 12
+  },
+  "custom/idle": {
+    "exec": "~/.local/bin/hypr-toggle-idle --status",
+    "return-type": "json",
+    "interval": 10,
+    "signal": 9,
+    "on-click": "~/.local/bin/hypr-toggle-idle"
+  },
+  "custom/power": {
+    "format": "",
+    "tooltip-format": "电源（Super+Esc）",
+    "on-click": "~/.local/bin/hypr-power-panel"
+  }
+}

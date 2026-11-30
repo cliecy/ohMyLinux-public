@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# 并行把所有不受系统包管理器控制的用户态直装工具一键升级到最新版本。
+set -uo pipefail
+
+export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.bun/bin:$HOME/.pi/agent/bin:$HOME/.lmstudio/bin:$PATH"
+
+pids=()
+names=()
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
+
+run_bg() {
+  local name="$1"; shift
+  names+=("$name")
+  ( "$@" >"$tmpdir/$name.log" 2>&1 ) &
+  pids+=("$!")
+}
+
+echo "==> 正在并行升级用户态直装软件与 CLI..."
+
+# 1. OpenCode
+if command -v opencode >/dev/null 2>&1; then
+  run_bg "opencode" opencode upgrade
+fi
+
+# 2. Claude Code（官方原生安装器装在 ~/.local/bin/claude）
+if [[ -x "$HOME/.local/bin/claude" ]]; then
+  run_bg "claude" "$HOME/.local/bin/claude" update
+fi
+
+# 3. Bun 全局包（如 @openai/codex、@deepseek-ai/dsh 等）
+if command -v bun >/dev/null 2>&1 && [[ -f "$HOME/.bun/install/global/package.json" ]]; then
+  run_bg "bun-global" bun update -g
+fi
+
+# 4. uv 全局工具（如 gsched、jellyfin-mpv-shim 等）
+if command -v uv >/dev/null 2>&1; then
+  run_bg "uv-tools" uv tool upgrade --all
+fi
+
+# 5. pi / pixi（agy、omp、magpie 运行时后台自更新，无需在此处理）
+if command -v pi >/dev/null 2>&1; then
+  run_bg "pi" pi update
+fi
+if command -v pixi >/dev/null 2>&1; then
+  run_bg "pixi" pixi self-update
+fi
+if command -v hermes >/dev/null 2>&1; then
+  run_bg "hermes" hermes update --yes
+fi
+
+# 6. Ubuntu 下装在 ~/.local/bin 的静态预编译终端工具（NixOS 上在 /run/current-system/sw/bin，不走这里）
+# shellcheck disable=SC2329
+update_gh_bin() {
+  local url="$1"; shift
+  local d a b f
+  d="$(mktemp -d)"
+  a="$d/$(basename "$url")"
+  curl -fsSL --connect-timeout 15 -o "$a" "$url" || { rm -rf "$d"; return 1; }
+  mkdir -p "$d/out"
+  case "$a" in
+    *.zip)    unzip -q "$a" -d "$d/out" ;;
+    *.tar.gz) tar -xzf "$a" -C "$d/out" ;;
+    *.tar.xz) tar -xJf "$a" -C "$d/out" ;;
+  esac
+  for b in "$@"; do
+    f="$(find "$d/out" -type f -name "$b" | head -n1 || true)"
+    [[ -n "$f" ]] && install -m 755 "$f" "$HOME/.local/bin/$b"
+  done
+  rm -rf "$d"
+}
+if [[ "$(uname -m)" == "x86_64" ]]; then
+  [[ -x "$HOME/.local/bin/yazi" && ! -L "$HOME/.local/bin/yazi" ]] \
+    && run_bg "yazi" update_gh_bin "https://github.com/sxyazi/yazi/releases/latest/download/yazi-x86_64-unknown-linux-musl.zip" yazi ya
+  [[ -x "$HOME/.local/bin/zellij" && ! -L "$HOME/.local/bin/zellij" ]] \
+    && run_bg "zellij" update_gh_bin "https://github.com/zellij-org/zellij/releases/latest/download/zellij-x86_64-unknown-linux-musl.tar.gz" zellij
+  [[ -x "$HOME/.local/bin/typst" && ! -L "$HOME/.local/bin/typst" ]] \
+    && run_bg "typst" update_gh_bin "https://github.com/typst/typst/releases/latest/download/typst-x86_64-unknown-linux-musl.tar.xz" typst
+fi
+
+if (( ${#pids[@]} == 0 )); then
+  echo "未检测到可更新项，可先运行 ~/ohMyLinux/user-apps/install.sh。"
+  exit 0
+fi
+
+fail=0
+for i in "${!pids[@]}"; do
+  name="${names[$i]}"
+  if wait "${pids[$i]}"; then
+    echo "  [OK] $name"
+  else
+    echo "  [WARN] $name 返回非零状态："
+    sed 's/^/    /' "$tmpdir/$name.log" | tail -n 8
+    fail=1
+  fi
+done
+
+echo "提示：~/.local/opt/ 下的 Electron/桌面软件（如 Antigravity）支持应用内后台自动热更新。"
+exit "$fail"

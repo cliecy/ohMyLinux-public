@@ -1,0 +1,15 @@
+#!/bin/sh
+# List all bindings that have a description (bindd) in a searchable menu
+hyprctl -j binds | jq -r '
+  def mods: [ (if (.modmask/64|floor)%2==1 then "SUPER" else empty end),
+              (if (.modmask/1|floor)%2==1  then "SHIFT" else empty end),
+              (if (.modmask/4|floor)%2==1  then "CTRL"  else empty end),
+              (if (.modmask/8|floor)%2==1  then "ALT"   else empty end) ] | join(" ");
+  def keyname:
+    if (.key // "") != "" then .key
+    elif .keycode >= 10 and .keycode <= 19 then (((.keycode - 9) % 10) | tostring)
+    else ("code:" + (.keycode | tostring))
+    end;
+  .[] | select(.has_description) |
+  "\((mods + " " + keyname) | ltrimstr(" ") | .[0:28] | . + (" " * (28 - length)))  \(.description)"' |
+  fuzzel --dmenu -p 'keys ' --width 70 --lines 20 >/dev/null

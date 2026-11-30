@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Steam 手柄界面里的「切换到桌面」会经由 steamos-session-select 调到这里。
+# 直接进 Hyprland；切换脚本没装好时退回老办法：退出 Steam，回到登录界面。
+if command -v ohmylinux-session-switch >/dev/null 2>&1; then
+  ohmylinux-session-switch hyprland && exit 0
+fi
+sudo -n /usr/local/sbin/ohmylinux-session-switch hyprland 2>/dev/null || steam -shutdown

@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+# 显示器控制面板（Super+Alt+D，或点顶栏的显示器图标）。再按一次 / Esc / 点面板外面 = 关闭。
+# 每台屏：切输入源、亮度、音量、静音、在本机软关闭。
+# 硬件读写直接用 ddcutil（总线由 `hypr-ddc info` 给出），切输入源交给 `hypr-ddc input`，
+# 这样和 hypr-monitor-solo 的联动只有一份逻辑。公共部分在 ../lib/hyprpanel.py。
+import os
+import sys
+import threading
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from hyprpanel import BIN, GLib, Gtk, LayerPanel, label, main, run  # noqa: E402
+
+NAMES = {"left": "左屏", "right": "右屏"}
+PORTS = [("hdmi1", "HDMI 1"), ("hdmi2", "HDMI 2"), ("dp", "DP"), ("dp2", "DP 2"), ("usbc", "USB-C")]
+PORT_LABEL = dict(PORTS)
+
+
+def read_info():
+    mons = []
+    for line in run([f"{BIN}/hypr-ddc", "info"]).splitlines():
+        parts = line.split("\t")
+        if len(parts) < 6:
+            continue
+        side, serial, home, target, disabled, last = parts[:6]
+        model = parts[6] if len(parts) >= 7 and parts[6] else "显示器"
+        title = parts[7] if len(parts) >= 8 and parts[7] else NAMES.get(side, side)
+        # 第 9、10 列（这台屏有哪些输入口、是否回应 DDC/CI）是后加的，没有就按老样子全显示
+        ports = parts[8].split(",") if len(parts) >= 9 and parts[8] else [p for p, _ in PORTS if p != "dp2"]
+        ddc = not (len(parts) >= 10 and parts[9] == "0")
+        mons.append(dict(side=side, serial=serial, home=home, target=target.split(),
+                         disabled=disabled == "1", last=None if last == "-" else last,
+                         model=model, title=title, ports=ports, ddc=ddc))
+    return mons
+
+
+class Monitor:
+    """一台显示器的卡片。硬件写入在后台线程里做，滑块只保留最后一个值。"""
+
+    def __init__(self, panel, info):
+        self.panel = panel
+        self.info = info
+        self.lock = threading.Lock()
+        self.pending = {}
+        self.writing = False
+        self.loading = True
+        self.build()
+
+    # ---- 硬件 ----
+    def ddc(self, *args):
+        return run(["ddcutil", *self.info["target"], "--noverify", *args])
+
+    def getvcp(self, code):
+        out = self.ddc("getvcp", code, "--terse").split()
+        # 连续值: VCP 10 C cur max；枚举值: VCP 8D SNC x01
+        if len(out) >= 4 and out[2] == "C":
+            return int(out[3])
+        if len(out) >= 4 and out[2] == "SNC":
+            return int(out[3].lstrip("x"), 16)
+        return None
+
+    def load(self):
+        if not self.info["ddc"]:
+            return
+        vals = {c: self.getvcp(c) for c in ("10", "62", "8d")}
+        GLib.idle_add(self.apply_loaded, vals)
+
+    def queue_write(self, code, value):
+        with self.lock:
+            self.pending[code] = value
+            if self.writing:
+                return
+            self.writing = True
+        threading.Thread(target=self.writer, daemon=True).start()
+
+    def writer(self):
+        while True:
+            with self.lock:
+                if not self.pending:
+                    self.writing = False
+                    return
+                code, value = self.pending.popitem()
+            self.ddc("setvcp", code, str(value))
+
+    # ---- 界面 ----
+    def build(self):
+        i = self.info
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        self.box.get_style_context().add_class("card")
+
+        head = Gtk.Box(spacing=8)
+        name = Gtk.Label(label=i.get("title", NAMES.get(i["side"], i["side"])), xalign=0)
+        name.get_style_context().add_class("monname")
+        sub = Gtk.Label(label=i.get("model", "显示器"), xalign=0)
+        sub.get_style_context().add_class("subtle")
+        self.chip = Gtk.Label()
+        self.chip.get_style_context().add_class("chip")
+        head.pack_start(name, False, False, 0)
+        head.pack_start(sub, False, False, 0)
+        head.pack_end(self.chip, False, False, 0)
+        self.box.pack_start(head, False, False, 0)
+
+        self.bright = None
+        self.port_buttons = {}
+        if i["ddc"]:
+            self.build_controls()
+        else:
+            # 不回应 DDC/CI 的屏（例如 EIZO EV3895）：只能在本机软关闭 / 打开
+            tip = Gtk.Label(label="这台屏不支持 DDC/CI：输入源、亮度、音量请用显示器上的按键", xalign=0)
+            tip.set_line_wrap(True)
+            tip.get_style_context().add_class("subtle")
+            self.box.pack_start(tip, False, False, 0)
+
+        foot = Gtk.Box(spacing=6)
+        self.solo_btn = Gtk.Button()
+        self.solo_btn.get_style_context().add_class("flat")
+        self.solo_btn.connect("clicked", self.on_solo)
+        foot.pack_end(self.solo_btn, False, False, 0)
+        self.box.pack_start(foot, False, False, 0)
+
+        self.refresh_state()
+
+    def build_controls(self):
+        i = self.info
+        # 输入源
+        row = Gtk.Box(spacing=6)
+        lab = Gtk.Label(label="输入", xalign=0)
+        lab.get_style_context().add_class("rowlabel")
+        row.pack_start(lab, False, False, 0)
+        for port, text in PORTS:
+            if port not in i["ports"] and port != i["home"]:
+                continue
+            if port == i["home"]:
+                text = f"本机 · {text}"
+            b = Gtk.Button(label=text)
+            b.set_tooltip_text("切回这台电脑" if port == i["home"] else f"切到 {PORT_LABEL[port]}，并在本机软关闭这块屏")
+            b.connect("clicked", self.on_port, port)
+            self.port_buttons[port] = b
+            row.pack_start(b, port == i["home"], True, 0)
+        self.box.pack_start(row, False, False, 0)
+
+        self.bright, self.bright_val = self.slider_row("亮度", "", "10")
+        self.volume, self.volume_val, = self.slider_row("音量", "", "62", mute=True)
+
+    def slider_row(self, text, icon, code, mute=False):
+        row = Gtk.Box(spacing=8)
+        lab = Gtk.Label(label=text, xalign=0)
+        lab.get_style_context().add_class("rowlabel")
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        scale.set_draw_value(False)
+        scale.set_sensitive(False)
+        scale.set_hexpand(True)
+        val = Gtk.Label(label="…", xalign=1)
+        val.get_style_context().add_class("value")
+        scale.connect("value-changed", self.on_scale, code, val)
+        row.pack_start(lab, False, False, 0)
+        row.pack_start(scale, True, True, 0)
+        row.pack_start(val, False, False, 0)
+        if not mute:  # 占位，让两行滑条一样长
+            pad = Gtk.Box()
+            pad.set_size_request(42, -1)
+            row.pack_start(pad, False, False, 0)
+        if mute:
+            self.mute_btn = Gtk.Button(label="")
+            self.mute_btn.get_style_context().add_class("icon")
+            self.mute_btn.set_tooltip_text("显示器喇叭静音")
+            self.mute_btn.set_sensitive(False)
+            self.mute_btn.connect("clicked", self.on_mute)
+            row.pack_start(self.mute_btn, False, False, 0)
+        self.box.pack_start(row, False, False, 0)
+        return scale, val
+
+    def apply_loaded(self, vals):
+        self.loading = True
+        for scale, val, code in ((self.bright, self.bright_val, "10"), (self.volume, self.volume_val, "62")):
+            v = vals.get(code)
+            if v is None:
+                val.set_text("—")
+                scale.set_tooltip_text("读取失败")
+                continue
+            scale.set_value(v)
+            val.set_text(str(v))
+            scale.set_sensitive(True)
+        self.muted = vals.get("8d") == 1
+        self.mute_btn.set_sensitive(vals.get("8d") is not None)
+        self.show_mute()
+        self.loading = False
+        return False
+
+    def show_mute(self):
+        ctx = self.mute_btn.get_style_context()
+        (ctx.add_class if self.muted else ctx.remove_class)("active")
+        self.mute_btn.set_label("" if self.muted else "")
+
+    def refresh_state(self):
+        i = self.info
+        current = i["home"] if not i["disabled"] else i["last"]
+        for port, b in self.port_buttons.items():
+            ctx = b.get_style_context()
+            (ctx.add_class if port == current else ctx.remove_class)("active")
+        ctx = self.chip.get_style_context()
+        ctx.remove_class("on")
+        ctx.remove_class("off")
+        if i["disabled"]:
+            where = PORT_LABEL.get(i["last"]) if i["last"] and i["last"] != i["home"] else None
+            self.chip.set_text(f"已切到 {where}" if where else "本机已关闭")
+            ctx.add_class("off")
+            self.solo_btn.set_label("  在本机重新打开")
+        else:
+            self.chip.set_text("本机显示中")
+            ctx.add_class("on")
+            self.solo_btn.set_label("  在本机关闭这块屏")
+
+    # ---- 事件 ----
+    def on_scale(self, scale, code, val):
+        v = int(round(scale.get_value()))
+        val.set_text(str(v))
+        if self.loading:
+            return
+        self.queue_write(code, v)
+        if code == "10" and self.panel.link.get_active():
+            self.panel.mirror_brightness(self, v)
+
+    def on_mute(self, _b):
+        self.muted = not self.muted
+        self.show_mute()
+        self.queue_write("8d", 1 if self.muted else 2)
+
+    def on_port(self, _b, port):
+        side = self.info["side"]
+
+        def work():
+            run([f"{BIN}/hypr-ddc", "input", side, port], timeout=10)
+            GLib.idle_add(self.panel.reload_state)
+        threading.Thread(target=work, daemon=True).start()
+
+    def on_solo(self, _b):
+        arg = "restore" if self.info["disabled"] else self.info["side"]
+
+        def work():
+            run([f"{BIN}/hypr-monitor-solo", arg], timeout=10)
+            GLib.idle_add(self.panel.reload_state)
+        threading.Thread(target=work, daemon=True).start()
+
+
+class Panel(LayerPanel):
+    def __init__(self):
+        super().__init__("hypr-ddc-panel")
+        self.header("\uf108\u2002 显示器",
+                    self.flat_button("\uf009", "显示器排布（位置、分辨率、缩放）",
+                                     lambda: self.launch([f"{BIN}/hypr-display-layout"])))
+
+        self.monitors = [Monitor(self, info) for info in read_info()]
+        if not self.monitors:
+            self.card.pack_start(label("没有找到显示器（hypr-ddc info 无输出）"), False, False, 0)
+        for m in self.monitors:
+            self.card.pack_start(m.box, False, False, 0)
+
+        foot = Gtk.Box(spacing=8)
+        self.link = Gtk.Switch()
+        self.link.set_valign(Gtk.Align.CENTER)
+        foot.pack_start(self.link, False, False, 0)
+        foot.pack_start(label("两台亮度联动", "subtle"), False, False, 0)
+        foot.pack_end(label("Esc 关闭", "subtle", xalign=1), False, False, 0)
+        self.card.pack_start(foot, False, False, 0)
+
+        for m in self.monitors:
+            threading.Thread(target=m.load, daemon=True).start()
+
+    def mirror_brightness(self, src, v):
+        # 设对方的滑块会触发它自己的写入；值相同时 GTK 不再发信号，所以不会来回递归
+        for m in self.monitors:
+            if m is not src and m.bright is not None and m.bright.get_sensitive():
+                m.bright.set_value(v)
+
+    def reload_state(self):
+        infos = {i["side"]: i for i in read_info()}
+        for m in self.monitors:
+            if m.info["side"] in infos:
+                m.info.update(infos[m.info["side"]])
+                m.refresh_state()
+        return False
+
+
+if __name__ == "__main__":
+    sys.exit(main("hypr-ddc-panel", Panel))

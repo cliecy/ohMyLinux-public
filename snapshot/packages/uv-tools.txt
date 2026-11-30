@@ -1,0 +1,12 @@
+gsched v0.2.0
+- csched
+- ctop
+- gsched
+- gtop
+gtop-tui v0.2.0
+- gtop-tui
+jellyfin-mpv-shim v3.3.0
+- jellyfin-mpv-shim
+linux-rt-upscaler v1.1.4
+- upscale
+- upscale-gui

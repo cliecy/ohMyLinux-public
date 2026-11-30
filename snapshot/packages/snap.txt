@@ -1,0 +1,16 @@
+名称                 版本                              修订版本   追踪               发布者            注记
+bare               1.0                             5      latest/stable    canonical**    base
+core22             20261022                        3129   latest/stable    canonical**    base
+core24             20260824                        2124   latest/stable    canonical**    base
+element-desktop    1.12.29                         233    latest/stable    ken-vandine*   -
+ffmpeg-2204        8.1                             150    latest/stable    snapcrafters*  -
+firefox            159.0.1-1                       9171   latest/stable/…  mozilla**      -
+firmware-updater   0+git.64c41a0                   262    latest/stable    canonical**    -
+gnome-42-2204      0+git.4982e7b-sdk0+git.69b626a  263    latest/stable    canonical**    -
+gnome-46-2404      0+git.b31ceab-sdk0+git.ef6f7e9  177    latest/stable/…  canonical**    -
+gtk-common-themes  0.1-81-g442e511                 1535   latest/stable/…  canonical**    -
+kf5-core22         5.116.0                         3      latest/stable    kde**          -
+krita              5.2.11                          109    latest/stable    krita**        -
+mesa-2404          25.2.8-snap288                  1839   latest/stable/…  canonical**    -
+snapd              2.78                            28332  latest/stable    canonical**    snapd
+thunderbird        160.0-1                         1333   latest/stable/…  canonical**    -

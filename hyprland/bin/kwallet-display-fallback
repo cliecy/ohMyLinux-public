@@ -1,0 +1,9 @@
+#!/bin/sh
+# 由 ~/.local/share/dbus-1/services/org.freedesktop.secrets.service 调用，用来启动 ksecretd。
+# 只通过 SSH 登录、还没有图形会话时，有程序要读密码，ksecretd 会被 D-Bus 拉起来；
+# 这时 Qt 连不上显示器就直接中止（SIGABRT），系统还会连续重试好几次。
+# 这里让 Qt 按顺序尝试平台，前面的都连不上时退到 offscreen，就不会再崩溃。
+# 退到 offscreen 时没法弹出解锁窗口，钱包保持锁定，请求方只会收到一个错误。
+export PATH="/run/wrappers/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:$HOME/.local/bin:$PATH"
+export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland;xcb};offscreen"
+exec ksecretd "$@"

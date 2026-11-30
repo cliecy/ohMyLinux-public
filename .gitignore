@@ -1,0 +1,43 @@
+__pycache__/
+*.pyc
+result
+result-*
+dist/
+
+# 个人 Rime 历史打字词频仅保留在本机与离线装机包（pack-usb.sh），不进入 Git 仓库
+snapshot/rime/*.userdb/
+snapshot/rime/sync/
+snapshot/rime/user.yaml
+snapshot/rime/installation.yaml
+
+# nwg-displays 运行期间在 ~/.config/hypr（软链到仓库）下建的空文件，退出后 hypr-display-layout 会删
+/hyprland/config/hypr/monitors.conf
+/hyprland/config/hypr/workspaces.conf
+
+# 某个工具在仓库根目录留下的二进制运行状态（来源不明，不进 Git）
+/local-integrity-*.state
+
+# ---- 开源公共版：本机强绑定 / 含本机绝对路径的备份产物不入库（backup.sh 会重建） ----
+# 磁盘中分区表、主机名等（绝不能跨机器复制，提交进公开仓库等于泄露本机信息）
+snapshot/etc/fstab
+snapshot/etc/hostname
+snapshot/etc/hosts
+snapshot/etc/default/
+snapshot/etc/sddm.conf
+snapshot/etc/sddm.conf.d/
+snapshot/etc/udev/rules.d/99-hide-ntfs.rules
+snapshot/system/
+# 屏幕排布 / 个人壁纸路径 / 个人 dconf 状态（KDE、Qt）
+snapshot/config/kwinrc
+snapshot/config/kdedefaults/kwinrc
+snapshot/config/kwinoutputconfig.json
+snapshot/config/plasma-org.kde.plasma.desktop-appletsrc
+snapshot/config/plasmarc
+snapshot/config/QtProject.conf
+snapshot/config/dconf-dump.ini
+# 含本机绝对路径或身份信息的生成物
+snapshot/home/.gitconfig
+snapshot/config/fish/fish_variables
+snapshot/config/uv/
+snapshot/config/autostart/
+snapshot/config/menus/

@@ -1,0 +1,54 @@
+# shellcheck shell=bash disable=SC2034
+# 本机 Gaming Mode 设置（装到 ~/.config/gamescope-session-plus/sessions.d/steam）
+# 只在 Steam Gaming Mode 会话里生效，不会影响 Hyprland / KDE。
+
+# 输出接口与分辨率：
+# 自动选择已连接且未在单屏模式软关闭的接口（双显卡机器优先选 AMD/Intel 核显接口，避开 NVIDIA 独显跑 gamescope），
+# 分辨率取该接口的首选模式；想固定接口 / 分辨率就在这里写死 OUTPUT_CONNECTOR / SCREEN_WIDTH / SCREEN_HEIGHT。
+OUTPUT_CONNECTOR=""
+SCREEN_WIDTH=1920
+SCREEN_HEIGHT=1080
+_solo="${XDG_STATE_HOME:-$HOME/.local/state}/hypr/monitor-solo.conf"
+_off=$(sed -nE 's/^monitor *= *desc:.* ([^ ,]+) *, *disable.*/\1/p' "$_solo" 2>/dev/null | head -n1)
+
+if [[ -n "$_off" ]]; then
+  # Hyprland 单屏模式软关了一台：挑没被关的那台
+  for _d in /sys/class/drm/card*-*; do
+    [[ "$(cat "$_d/status" 2>/dev/null)" == connected ]] || continue
+    grep -qaF "$_off" "$_d/edid" 2>/dev/null && continue
+    _n=${_d##*/}; OUTPUT_CONNECTOR=${_n#card*-}
+    break
+  done
+fi
+
+if [[ -z "$OUTPUT_CONNECTOR" ]]; then
+  for _prefer_non_nv in 1 0; do
+    for _d in /sys/class/drm/card*-DP-* /sys/class/drm/card*-HDMI-* /sys/class/drm/card*-*; do
+      [[ -f "$_d/status" && "$(cat "$_d/status" 2>/dev/null)" == "connected" ]] || continue
+      [[ -n "$_off" ]] && grep -qaF "$_off" "$_d/edid" 2>/dev/null && continue
+      _base=${_d##*/}
+      _vend=$(cat "/sys/class/drm/${_base%%-*}/device/vendor" 2>/dev/null || true)
+      (( _prefer_non_nv )) && [[ "$_vend" == "0x10de" ]] && continue
+      OUTPUT_CONNECTOR=${_base#card*-}
+      _mode=$(head -n1 "$_d/modes" 2>/dev/null || true)
+      if [[ "$_mode" =~ ^([0-9]+)x([0-9]+) ]]; then
+        SCREEN_WIDTH="${BASH_REMATCH[1]}"
+        SCREEN_HEIGHT="${BASH_REMATCH[2]}"
+      fi
+      break 2
+    done
+  done
+fi
+unset _solo _off _d _n _prefer_non_nv _base _vend _mode
+
+# 显示器支持就开 VRR，不支持也不会出错
+ADAPTIVE_SYNC=1
+
+# 不设 INTERNAL_WIDTH/HEIGHT：游戏分辨率交给 Steam 的“游戏内设置/缩放”管
+
+# HDR：先确认基础功能都正常后再打开
+#ENABLE_GAMESCOPE_HDR=1
+#GAMESCOPE_HDR_NITS=400
+
+# 给 Hyprland 留个标记：gamescope 退出后显示器可能停在 HDR，下次进 Hyprland 时由 hypr-reset-hdr 清掉
+mkdir -p "${XDG_STATE_HOME:-$HOME/.local/state}/hypr" && touch "${XDG_STATE_HOME:-$HOME/.local/state}/hypr/reset-hdr"

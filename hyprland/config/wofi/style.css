@@ -1,0 +1,8 @@
+* { font-family: "JetBrains Mono", "Noto Sans CJK SC"; font-size: 14px; }
+window { background-color: rgba(26, 27, 38, 0.96); border: 2px solid #7aa2f7; }
+#input { margin: 12px; padding: 8px 10px; border: none; border-radius: 0; background-color: #24283b; color: #c0caf5; }
+#inner-box, #outer-box, #scroll { background: transparent; margin: 0 8px 8px; }
+#entry { padding: 6px 10px; border-radius: 0; }
+#entry:selected { background-color: #33467c; outline: none; }
+#text { color: #c0caf5; margin-left: 8px; }
+#text:selected { color: #c0caf5; }

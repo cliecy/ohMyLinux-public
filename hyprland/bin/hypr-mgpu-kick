@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# 跨显卡机器（显示器分接在两张显卡上）的补救：副显卡上的屏被关掉再打开后不出帧。
+#   hypr-mgpu-kick [接口名...]  把这些屏（默认：副显卡上所有亮着的屏）的分辨率换一下再换回来
+#   hypr-mgpu-kick --watch      常驻：副显卡上的屏重新出现时自动处理（conf/autostart.lua 启动；单显卡机器立即退出）
+#   hypr-mgpu-kick --status     打印主显卡、各屏所在的显卡
+#
+# 现象（Hyprland 0.55.4 / aquamarine 0.11，2026-11-26 在一台跨卡双显卡台式机上实测，可稳定复现）：
+#   副显卡（不是 Hyprland 主渲染的那张）上唯一的屏被 disable（单屏模式、nwg-displays、拔线）后，
+#   aquamarine 会拆掉那张卡的渲染器；再打开时渲染器重建，但这块屏不再出帧（画面定格），
+#   Hyprland 主线程 100% CPU 空转。hyprctl 还能用，所以看门狗不会当成卡死。
+#   熄屏（dpms off/on）不触发；重载配置、只换刷新率救不回来；换一次分辨率（交换链重建）就恢复。
+# 所以这里做的就是：临时切到另一个分辨率，再 hyprctl reload 按配置切回去，屏幕会闪一下。
+# 上游修好之后这个脚本就没用了，删掉 conf/autostart.lua 里那一行即可。
+set -uo pipefail
+
+RUN="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+HLOG="$RUN/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.log"
+LOCK="$RUN/hypr-mgpu-kick.lock"
+COOLDOWN=6   # 自己切分辨率也可能引出 monitoradded 事件，处理完这么多秒内不再处理同一块屏
+
+log() { echo "hypr-mgpu-kick: $*" >&2; }
+
+# 有显示接口的显卡数量（不看有没有插线：显示器可能之后才接上）
+gpu_count() {
+  local d
+  for d in /sys/class/drm/card*-*/; do d=${d%/}; d=${d##*/}; echo "${d%%-*}"; done | sort -u | wc -l
+}
+
+# Hyprland 的主显卡：日志里有就用日志的；没有就按 aquamarine 的规则，取固件点亮的那张（boot_vga）
+primary_card() {
+  local c v
+  c=$(grep -m1 -o 'gpu /dev/dri/card[0-9]* becomes primary drm' "$HLOG" 2>/dev/null | grep -o 'card[0-9]*')
+  if [[ -z $c ]]; then
+    for v in /sys/class/drm/card*/device/boot_vga; do
+      [[ -r $v && $(cat "$v") == 1 ]] && { c=${v%/device/boot_vga}; c=${c##*/}; break; }
+    done
+  fi
+  echo "$c"
+}
+
+card_of() {
+  local d
+  for d in /sys/class/drm/card*-"$1"; do
+    [[ -d $d ]] && { d=${d##*/}; echo "${d%%-*}"; return; }
+  done
+}
+
+on_secondary() {
+  local card primary
+  card=$(card_of "$1"); primary=$(primary_card)
+  [[ -n $card && -n $primary && $card != "$primary" ]]
+}
+
+secondary_outputs() {
+  local n
+  hyprctl -j monitors 2>/dev/null | jq -r '.[].name' | while read -r n; do
+    on_secondary "$n" && echo "$n"
+  done
+}
+
+kick() {
+  local name=$1 mon w h x y scale alt aw altscale
+  mon=$(hyprctl -j monitors 2>/dev/null | jq -c --arg n "$name" '.[] | select(.name == $n)')
+  [[ -n $mon ]] || { log "$name 没亮着，跳过"; return 0; }
+  IFS=$'\t' read -r w h x y scale < <(jq -r '[.width, .height, .x, .y, .scale] | @tsv' <<<"$mon")
+  # 另一个分辨率：优先 1920x1080@60，没有就取第一个宽高不同的
+  alt=$(jq -r --argjson w "$w" --argjson h "$h" '
+    [ .availableModes[] | capture("^(?<w>[0-9]+)x(?<h>[0-9]+)@(?<r>[0-9.]+)Hz$")
+      | select((.w | tonumber) != $w or (.h | tonumber) != $h) ] as $m
+    | ([ $m[] | select(.w == "1920" and .h == "1080" and (.r | tonumber) > 59 and (.r | tonumber) < 61) ][0] // $m[0])
+    | if . == null then empty else "\(.w)x\(.h)@\(.r)" end' <<<"$mon")
+  [[ -n $alt ]] || { log "$name 只有一个分辨率，没法处理"; return 1; }
+  # 缩放跟着宽度等比例变，逻辑尺寸不变，窗口就不用重排；算出来不是常见值就用 1
+  aw=${alt%%x*}
+  altscale=$(awk -v s="$scale" -v aw="$aw" -v w="$w" 'BEGIN {
+    v = s * aw / w; q = v * 4
+    if (v >= 1 && q == int(q)) printf "%g", v; else print 1 }')
+  log "$name: ${w}x${h} -> $alt（缩放 $altscale）-> 按配置恢复"
+  hyprctl eval "hl.monitor({ output = \"$name\", mode = \"$alt\", position = \"${x}x${y}\", scale = \"$altscale\" })" >/dev/null
+  sleep 1
+  hyprctl reload >/dev/null
+  sleep 1
+  date +%s > "$RUN/hypr-mgpu-kick.last-$name"
+}
+
+kick_locked() {
+  (
+    flock -w 20 9 || exit 1
+    for n in "$@"; do kick "$n"; done
+  ) 9>"$LOCK"
+}
+
+recently_kicked() {
+  local f="$RUN/hypr-mgpu-kick.last-$1" t
+  [[ -r $f ]] || return 1
+  t=$(cat "$f")
+  [[ $t =~ ^[0-9]+$ ]] && (( $(date +%s) - t < COOLDOWN ))
+}
+
+case "${1:-}" in
+  --status)
+    echo "有显示接口的显卡: $(gpu_count) 张，主显卡: $(primary_card)"
+    hyprctl -j monitors all | jq -r '.[] | [.name, (if .disabled then "关闭" else "开启" end)] | @tsv' |
+      while IFS=$'\t' read -r n st; do
+        on_secondary "$n" && role=副显卡 || role=主显卡
+        printf '%s\t%s\t%s\t%s\n' "$n" "$(card_of "$n")" "$role" "$st"
+      done
+    ;;
+  --watch)
+    (( $(gpu_count) > 1 )) || exit 0
+    exec 8>"$RUN/hypr-mgpu-kick.watch-${HYPRLAND_INSTANCE_SIGNATURE:-none}"
+    flock -n 8 || exit 0
+    sock="$RUN/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock"
+    socat -U - "UNIX-CONNECT:$sock" 8>&- | while read -r event; do
+      case "$event" in
+        "monitoradded>>"*)
+          name=${event#monitoradded>>}
+          recently_kicked "$name" && continue
+          sleep 1 8>&-   # 等这块屏点亮、配置重载完
+          on_secondary "$name" && kick_locked "$name" 8>&-
+          ;;
+      esac
+    done
+    ;;
+  -h|--help) sed -n '2,5p' "$0" >&2 ;;
+  "")
+    mapfile -t outs < <(secondary_outputs)
+    (( ${#outs[@]} > 0 )) || { log "副显卡上没有亮着的屏"; exit 0; }
+    kick_locked "${outs[@]}"
+    ;;
+  *) kick_locked "$@" ;;
+esac

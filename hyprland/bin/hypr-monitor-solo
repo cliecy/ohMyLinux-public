@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# 软关闭一台显示器，把它上面的工作区和窗口全部挪到另一台上。线不用拔。
+#   hypr-monitor-solo left    关掉左边主屏，全部挪到右边副屏（Super+Alt+→）
+#   hypr-monitor-solo right   关掉右边副屏，全部挪到左边主屏（Super+Alt+←）
+#   hypr-monitor-solo off <描述或接口名>  关掉指定的那一台（给 hypr-ddc 用，避免两边各自猜左右）
+#   hypr-monitor-solo restore 两台都恢复
+# 再按一次同一个键 = 恢复。
+#
+# 在任意双屏环境下自动按横坐标识别左右屏（想指定某台也可以用 off <描述或接口名>），
+# 且单屏环境下拒绝关闭，防止误按快捷键导致唯一屏幕黑屏。
+set -euo pipefail
+
+state="$HOME/.local/state/hypr/monitor-solo.conf"  # 与 conf/monitors.lua 读的路径一致
+mkdir -p "$(dirname "$state")"
+
+# 状态文件由 conf/monitors.lua 读取（Gaming Mode 也读它）：写临时文件再 mv，不留半截内容
+write_state() {
+  local tmp
+  tmp="$(mktemp "$state.XXXXXX")"
+  printf '%s' "$1" > "$tmp"
+  mv -f "$tmp" "$state"
+}
+
+restore() {
+  write_state ""
+  hyprctl reload >/dev/null
+  notify-send -t 2000 "显示器" "显示器均已恢复"
+}
+
+if [[ "${1:-}" == "restore" ]]; then
+  restore
+  exit 0
+fi
+
+case "${1:-}" in
+  left|right) ;;
+  off) [[ -n "${2:-}" ]] || { echo "用法: $(basename "$0") off <描述或接口名>" >&2; exit 2; } ;;
+  *) echo "用法: $(basename "$0") left|right|off <描述或接口名>|restore" >&2; exit 2 ;;
+esac
+
+mons_json="$(hyprctl -j monitors all)"
+total="$(printf '%s' "$mons_json" | jq 'length')"
+
+if (( total < 2 )); then
+  if [[ -s "$state" ]]; then
+    restore
+  else
+    notify-send -t 2000 "显示器" "当前只有一台显示器，无法软关闭"
+  fi
+  exit 0
+fi
+
+# jq 用制表符分隔两列；描述里必然有空格，read 必须只按制表符切
+spec_and_desc='(if (.description // "") != "" then "desc:" + .description else .name end) + "\t" + (.description // .name)'
+
+if [[ "$1" == "off" ]]; then
+  IFS=$'\t' read -r target_spec target_desc < <(
+    printf '%s' "$mons_json" | jq -r --arg d "$2" \
+      "[.[] | select(.description == \$d or .name == \$d)] | first // empty | $spec_and_desc"
+  ) || true
+  if [[ -z "${target_spec:-}" ]]; then
+    notify-send -t 2000 "显示器" "没有找到显示器：$2"
+    exit 1
+  fi
+  other_spec="$(printf '%s' "$mons_json" | jq -r --arg d "$2" \
+    "[.[] | select((.description == \$d or .name == \$d) | not)] | sort_by(.disabled, .x, .name) | first | $spec_and_desc" \
+    | cut -f1)"
+  name="该显示器"
+else
+  IFS=$'\t' read -r left_spec left_desc < <(
+    printf '%s' "$mons_json" | jq -r "sort_by(.x, .name) | first | $spec_and_desc"
+  )
+  IFS=$'\t' read -r right_spec right_desc < <(
+    printf '%s' "$mons_json" | jq -r "sort_by(.x, .name) | last | $spec_and_desc"
+  )
+fi
+
+disabled() {
+  printf '%s' "$mons_json" | jq -e --arg d "$1" 'any(.[]; (.description == $d or .name == $d) and .disabled)' >/dev/null
+}
+
+if [[ "$1" == "off" ]]; then
+  :
+elif [[ "$1" == "left" ]]; then
+  target_spec="$left_spec"; target_desc="$left_desc"; other_spec="$right_spec"; name="左屏"
+else
+  target_spec="$right_spec"; target_desc="$right_desc"; other_spec="$left_spec"; name="右屏"
+fi
+
+if disabled "$target_desc"; then
+  restore
+  exit 0
+fi
+
+# 状态文件只写这一台，另一台若之前关着也会随之恢复，不会两台全黑
+write_state "$(printf 'monitor = %s, disable' "$target_spec")
+"
+hyprctl reload >/dev/null
+sleep 0.5
+# desc: 里有空格，按 Lua 字符串转义后再拼进去
+other_lua=$(jq -rn --arg s "$other_spec" '$s | tojson')
+hyprctl dispatch "hl.dsp.focus({ monitor = $other_lua })" >/dev/null || true
+notify-send -t 2000 "显示器" "已关闭$name，再按一次恢复"

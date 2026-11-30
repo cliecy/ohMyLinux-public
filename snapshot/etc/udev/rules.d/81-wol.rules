@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="en*|eth*", RUN+="/usr/sbin/ethtool -s %k wol g"

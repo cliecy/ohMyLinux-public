@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# 把跑到屏幕外的窗口拉回它所在显示器的可见范围。
+#   hypr-rescue-windows          检查一次（Super+Ctrl+R）
+#   hypr-rescue-windows --watch  常驻：显示器增减或配置重载后自动检查（conf/autostart.lua 启动）
+#
+# 显示器排布一变（换线、熄屏唤醒、配置重载），窗口的坐标可能落到所属显示器之外，
+# Hyprland 不会自己把它们挪回来。判断标准：窗口中心点不在它所属显示器的范围内。
+#   浮动窗口：夹回可见范围。
+#   平铺窗口：布局没按新尺寸重算（例如插上显示器时先按 1 倍缩放排了布局，再切到 2 倍），
+#             浮动再平铺一次，让它重新进布局。
+set -uo pipefail
+
+rescue() {
+  local cmds
+  cmds="$(hyprctl -j clients | jq -r --argjson mons "$(hyprctl -j monitors)" '
+    ($mons | map({key: (.id | tostring), value: .}) | from_entries) as $m
+    | .[]
+    | select(.mapped and .fullscreen == 0)
+    | $m[.monitor | tostring] as $mon
+    | select($mon != null)
+    # 逻辑尺寸：除以缩放，旋转 90°/270° 时宽高对调
+    | (if ($mon.transform % 2) == 1 then [$mon.height, $mon.width] else [$mon.width, $mon.height] end
+       | map(. / $mon.scale)) as [$mw, $mh]
+    # reserved = 左、上、右、下被顶栏之类占掉的边距
+    | ($mon.x + $mon.reserved[0]) as $x0 | ($mon.y + $mon.reserved[1]) as $y0
+    | ($mon.x + $mw - $mon.reserved[2]) as $x1 | ($mon.y + $mh - $mon.reserved[3]) as $y1
+    | (.at[0] + .size[0] / 2) as $cx | (.at[1] + .size[1] / 2) as $cy
+    | select($cx < $x0 or $cx > $x1 or $cy < $y0 or $cy > $y1)
+    | if .floating then
+        # 夹回可见范围；窗口比屏幕还大时贴左上角
+        ([[.at[0], $x1 - .size[0]] | min, $x0] | max | floor) as $nx
+        | ([[.at[1], $y1 - .size[1]] | min, $y0] | max | floor) as $ny
+        | "dispatch hl.dsp.window.move({ x = \($nx), y = \($ny), window = \"address:\(.address)\" })"
+      else
+        "dispatch hl.dsp.window.float({ action = \"toggle\", window = \"address:\(.address)\" })"
+        | ., .
+      end
+  ')"
+  [[ -n "$cmds" ]] || return 0
+  hyprctl --batch "$(paste -sd';' <<<"$cmds")" >/dev/null
+  echo "已拉回 $(sort -u <<<"$cmds" | wc -l) 个窗口"
+}
+
+if [[ "${1:-}" != --watch ]]; then
+  rescue
+  exit
+fi
+
+sock="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock"
+socat -U - "UNIX-CONNECT:$sock" | while read -r event; do
+  case "$event" in
+    configreloaded*|"monitoradded>>"*|"monitorremoved>>"*)
+      sleep 1   # 等显示器排布稳定下来再检查
+      rescue
+      ;;
+  esac
+done

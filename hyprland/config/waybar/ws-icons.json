@@ -1,0 +1,23 @@
+{
+  "hyprland/workspaces": {
+    "window-rewrite-default": "",
+    "window-rewrite": {
+      "class<(Alacritty|kitty|foot|org\\.wezfurlong\\.wezterm|com\\.mitchellh\\.ghostty)>": "",
+      "class<(google-chrome|chromium|Chromium)>": "",
+      "class<chrome-[^>]*>": "",
+      "class<(firefox|Firefox)>": "",
+      "class<(com\\.anthropic\\.Claude)>": "",
+      "class<(antigravity|Antigravity)>": "",
+      "class<(Chatgpt|ChatGPT)>": "",
+      "class<(wechat|WeChat)>": "",
+      "class<(code|Code|code-url-handler)>": "",
+      "class<(steam|Steam)>": "",
+      "class<(discord|vesktop)>": "",
+      "class<(org\\.telegram\\.desktop|TelegramDesktop)>": "",
+      "class<(spotify|Spotify)>": "",
+      "class<(org\\.kde\\.dolphin|org\\.gnome\\.Nautilus|thunar|Thunar)>": "",
+      "class<(mpv|vlc)>": "",
+      "class<(obsidian)>": ""
+    }
+  }
+}

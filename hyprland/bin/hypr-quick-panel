@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+# 控制中心（Super+A，或点顶栏的网络 / 蓝牙 / 音量 / 滑块图标）。再按一次 / Esc / 点外面 = 关闭。
+#   快捷开关：Wi-Fi、蓝牙、勿扰、夜间模式、保持唤醒、麦克风
+#   声音：音量、麦克风音量、输出设备（复用 hypr-audio-output，能切显卡 HDMI/DP 那几路）
+#   网络：当前连接、Wi-Fi 列表（点已保存的直接连；新网络交给 KDE 网络设置输密码）
+#   蓝牙：已配对设备，点一下连接 / 断开
+#   底部：显示器面板、显示器排布、KDE 系统设置、电源
+# 设置类的细活交给 KDE 的设置模块（kcmshell6），这里只放常用的。公共部分在 ../lib/hyprpanel.py。
+import os
+import re
+import shutil
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from hyprpanel import BIN, GLib, Gtk, LayerPanel, bg, label, main, run, set_class  # noqa: E402
+
+HAS_WPCTL = shutil.which("wpctl") is not None
+
+
+# ---------------- 读/写声音状态（都在后台线程里调用） ----------------
+
+def _pactl_target(target):
+    return ("sink", "@DEFAULT_SINK@") if "SINK" in target else ("source", "@DEFAULT_SOURCE@")
+
+
+def get_audio_volume(target):
+    if HAS_WPCTL:
+        out = run(["wpctl", "get-volume", target])  # "Volume: 0.47 [MUTED]"
+        m = re.search(r"([\d.]+)", out)
+        if m:
+            return (round(float(m.group(1)) * 100), "MUTED" in out)
+    kind, pa_dev = _pactl_target(target)
+    vol_out = run(["pactl", f"get-{kind}-volume", pa_dev])
+    mute_out = run(["pactl", f"get-{kind}-mute", pa_dev])
+    m = re.search(r"(\d+)%", vol_out)
+    return (int(m.group(1)) if m else None, "yes" in mute_out.lower())
+
+
+def set_audio_volume(target, percent):
+    if HAS_WPCTL:
+        run(["wpctl", "set-volume", target, f"{percent}%"])
+        return
+    kind, pa_dev = _pactl_target(target)
+    run(["pactl", f"set-{kind}-volume", pa_dev, f"{percent}%"])
+
+
+def toggle_audio_mute(target):
+    if HAS_WPCTL:
+        run(["wpctl", "set-mute", target, "toggle"])
+        return
+    kind, pa_dev = _pactl_target(target)
+    run(["pactl", f"set-{kind}-mute", pa_dev, "toggle"])
+
+
+def wifi_state():
+    radio = run(["nmcli", "radio", "wifi"]).strip() in ("enabled", "已启用")
+    by_ssid = {}
+    if radio:
+        known = set(l.split(":", 1)[0] for l in run(["nmcli", "-t", "-f", "NAME,TYPE", "con", "show"]).splitlines()
+                    if l.endswith(":802-11-wireless"))
+        for line in run(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"]).splitlines():
+            parts = re.split(r"(?<!\\):", line)
+            if len(parts) < 4 or not parts[1]:
+                continue
+            ssid = parts[1].replace("\\:", ":")
+            cand = dict(ssid=ssid, active=parts[0] == "*", signal=int(parts[2] or 0),
+                        secure=bool(parts[3] and parts[3] != "--"), known=ssid in known)
+            # 双频合一（2.4G/5G 同名 SSID）时优先保留已连接的那条，其次保留信号更强的
+            prev = by_ssid.get(ssid)
+            if prev is None or (cand["active"], cand["signal"]) > (prev["active"], prev["signal"]):
+                by_ssid[ssid] = cand
+    nets = sorted(by_ssid.values(), key=lambda x: (not x["active"], -x["signal"]))
+    wired = [l.split(":")[1] for l in run(["nmcli", "-t", "-f", "TYPE,CONNECTION,STATE", "dev"]).splitlines()
+             if l.startswith("ethernet:") and l.endswith(":connected")]
+    return dict(radio=radio, nets=nets[:6], wired=wired)
+
+
+def bt_state():
+    show = run(["bluetoothctl", "show"], timeout=3)
+    powered = "Powered: yes" in show
+    devs = []
+    if show:
+        for line in run(["bluetoothctl", "devices", "Paired"], timeout=3).splitlines():
+            parts = line.split(" ", 2)
+            if len(parts) < 3:
+                continue
+            info = run(["bluetoothctl", "info", parts[1]], timeout=3)
+            devs.append(dict(mac=parts[1], name=parts[2], connected="Connected: yes" in info,
+                             battery=(re.search(r"Battery Percentage: \S+ \((\d+)\)", info) or [None, None])[1]))
+    return dict(present=bool(show), powered=powered, devs=devs)
+
+
+def toggles_state():
+    return dict(
+        dnd=run(["swaync-client", "-D", "-sw"]).strip() == "true",
+        night=bool(run(["pidof", "hyprsunset"]).strip()),
+        awake="awake" in run([f"{BIN}/hypr-toggle-idle", "--status"]),
+    )
+
+
+# ---------------- 界面 ----------------
+
+class Tile(Gtk.Button):
+    def __init__(self, icon, name, on_click):
+        super().__init__()
+        self.get_style_context().add_class("tile")
+        box = Gtk.Box(spacing=8)
+        self.icon = label(icon, "tileicon", xalign=0.5)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        text.pack_start(label(name, "tilename"), False, False, 0)
+        self.sub = label("…", "tilesub", ellipsize=3, max_width_chars=10)
+        text.pack_start(self.sub, False, False, 0)
+        box.pack_start(self.icon, False, False, 0)
+        box.pack_start(text, True, True, 0)
+        self.add(box)
+        self.connect("clicked", lambda *_: on_click())
+
+    def set(self, on, sub, icon=None):
+        set_class(self, "on", on)
+        self.sub.set_text(sub)
+        if icon:
+            self.icon.set_text(icon)
+
+
+class ListRow(Gtk.Button):
+    def __init__(self, icon, text, sub="", current=False, on_click=None, tooltip=None):
+        super().__init__()
+        self.get_style_context().add_class("listrow")
+        set_class(self, "current", current)
+        box = Gtk.Box(spacing=8)
+        box.pack_start(label(icon, xalign=0.5, width_chars=2), False, False, 0)
+        box.pack_start(label(text, ellipsize=3), True, True, 0)
+        if sub:
+            box.pack_end(label(sub, "subtle", xalign=1), False, False, 0)
+        self.add(box)
+        if tooltip:
+            self.set_tooltip_text(tooltip)
+        if on_click:
+            self.connect("clicked", lambda *_: on_click())
+
+
+def section(title, *buttons):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    box.get_style_context().add_class("card")
+    head = Gtk.Box(spacing=4)
+    head.pack_start(label(title, "section"), False, False, 0)
+    for b in buttons:
+        head.pack_end(b, False, False, 0)
+    box.pack_start(head, False, False, 0)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.pack_start(body, False, False, 0)
+    return box, body
+
+
+def clear(box):
+    for c in box.get_children():
+        box.remove(c)
+
+
+class Panel(LayerPanel):
+    def __init__(self):
+        super().__init__("hypr-quick-panel", width=420)
+        self.vol_lock = threading.Lock()
+        self.vol_pending = {}
+        self.vol_writing = False
+        self.vol_touched = {}
+        self.loading = True
+
+        self.header("  控制中心",
+                    self.flat_button("", "KDE 系统设置", lambda: self.launch(["systemsettings"])),
+                    self.flat_button("", "电源（Super+Esc）", lambda: self.launch([f"{BIN}/hypr-power-panel"])))
+
+        # 快捷开关
+        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
+        self.t_wifi = Tile("", "Wi-Fi", self.toggle_wifi)
+        self.t_bt = Tile("", "蓝牙", self.toggle_bt)
+        self.t_dnd = Tile("", "勿扰", self.toggle_dnd)
+        self.t_night = Tile("", "夜间模式", self.toggle_night)
+        self.t_awake = Tile("", "保持唤醒", self.toggle_awake)
+        self.t_mic = Tile("", "麦克风", self.toggle_mic)
+        for i, t in enumerate((self.t_wifi, self.t_bt, self.t_dnd, self.t_night, self.t_awake, self.t_mic)):
+            grid.attach(t, i % 3, i // 3, 1, 1)
+        self.card.pack_start(grid, False, False, 0)
+
+        # 声音
+        snd, snd_body = section("声音", self.flat_button("", "高级音频设置（KDE）",
+                                                         lambda: self.launch(["kcmshell6", "kcm_pulseaudio"])))
+        self.vol, self.vol_val, self.vol_mute = self.slider_row(snd_body, "", "@DEFAULT_AUDIO_SINK@")
+        self.mic, self.mic_val, self.mic_mute = self.slider_row(snd_body, "", "@DEFAULT_AUDIO_SOURCE@")
+        self.outputs = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        snd_body.pack_start(self.outputs, False, False, 4)
+        self.card.pack_start(snd, False, False, 0)
+
+        # 网络
+        net, self.net_body = section("网络",
+                                     self.flat_button("", "重新扫描 Wi-Fi", self.rescan),
+                                     self.flat_button("", "网络设置（KDE）",
+                                                      lambda: self.launch(["kcmshell6", "kcm_networkmanagement"])))
+        self.card.pack_start(net, False, False, 0)
+
+        # 蓝牙
+        bt, self.bt_body = section("蓝牙", self.flat_button("", "蓝牙设置 / 配对新设备（KDE）",
+                                                          lambda: self.launch(["kcmshell6", "kcm_bluetooth"])))
+        self.card.pack_start(bt, False, False, 0)
+
+        # 底部入口
+        foot = Gtk.Box(spacing=8, homogeneous=True)
+        for text, cmd in (("  显示器", [f"{BIN}/hypr-ddc-panel"]),
+                          ("  排布", [f"{BIN}/hypr-display-layout"]),
+                          ("  通知", ["swaync-client", "-op", "-sw"])):
+            b = Gtk.Button(label=text)
+            b.connect("clicked", lambda _b, c=cmd: self.launch(c))
+            foot.pack_start(b, True, True, 0)
+        self.card.pack_start(foot, False, False, 0)
+
+        self.refresh_all()
+        GLib.timeout_add_seconds(3, self.poll)
+
+    # ---- 声音（单写线程合并最新值，与 hypr-ddc-panel 一致，防止并发 wpctl 乱序或轮询回弹） ----
+    def queue_volume(self, target, v):
+        with self.vol_lock:
+            self.vol_pending[target] = v
+            self.vol_touched[target] = time.monotonic()
+            if self.vol_writing:
+                return
+            self.vol_writing = True
+        threading.Thread(target=self._vol_writer, daemon=True).start()
+
+    def _vol_writer(self):
+        while True:
+            with self.vol_lock:
+                if not self.vol_pending:
+                    self.vol_writing = False
+                    return
+                target, v = self.vol_pending.popitem()
+            set_audio_volume(target, v)
+
+    def slider_row(self, body, icon, target):
+        row = Gtk.Box(spacing=8)
+        mute = Gtk.Button(label=icon)
+        mute.get_style_context().add_class("icon")
+        mute.set_tooltip_text("静音")
+        mute.connect("clicked", lambda *_: bg(lambda: toggle_audio_mute(target), lambda _: self.refresh_sound(outputs=False)))
+        scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        scale.set_draw_value(False)
+        scale.set_sensitive(False)
+        scale.set_hexpand(True)
+        val = label("…", "value", xalign=1)
+        scale.connect("value-changed", self.on_scale, target, val)
+        row.pack_start(mute, False, False, 0)
+        row.pack_start(scale, True, True, 0)
+        row.pack_start(val, False, False, 0)
+        body.pack_start(row, False, False, 0)
+        return scale, val, mute
+
+    def on_scale(self, scale, target, val):
+        v = int(round(scale.get_value()))
+        val.set_text(str(v))
+        if not self.loading:
+            self.queue_volume(target, v)
+
+    def refresh_sound(self, outputs=True):
+        # 先极速读取音量并立刻解锁滑块（几毫秒），再异步加载较慢的输出设备列表
+        def read_vol():
+            return (get_audio_volume("@DEFAULT_AUDIO_SINK@"), get_audio_volume("@DEFAULT_AUDIO_SOURCE@"))
+
+        def apply_vol(r):
+            (sv, sm), (mv, mm) = r
+            now = time.monotonic()
+            self.loading = True
+            for scale, val, btn, target, v, m, icon_on, icon_off in (
+                    (self.vol, self.vol_val, self.vol_mute, "@DEFAULT_AUDIO_SINK@", sv, sm, "", ""),
+                    (self.mic, self.mic_val, self.mic_mute, "@DEFAULT_AUDIO_SOURCE@", mv, mm, "", "")):
+                recently_touched = (now - self.vol_touched.get(target, 0.0)) < 1.5
+                if v is not None:
+                    scale.set_sensitive(True)
+                    if not scale.has_grab() and not recently_touched:
+                        scale.set_value(min(v, 100))
+                        val.set_text(str(v))
+                btn.set_label(icon_on if m else icon_off)
+                set_class(btn, "active", m)
+            self.loading = False
+            mic_sub = "无麦克风" if mv is None else ("已静音" if mm else f"{mv}%")
+            self.t_mic.set(bool(mv is not None and not mm), mic_sub, "" if (mm or mv is None) else "")
+
+        bg(read_vol, apply_vol)
+
+        if outputs:
+            def read_outs():
+                return run([f"{BIN}/hypr-audio-output", "--list"], timeout=6).splitlines()
+
+            def apply_outs(outs):
+                clear(self.outputs)
+                for o in outs:
+                    cur = o.startswith("●")
+                    name = o.lstrip("● ").strip()
+                    if not name:
+                        continue
+                    self.outputs.pack_start(
+                        ListRow("" if "主板" not in name else "", name,
+                                "当前" if cur else "", cur,
+                                lambda n=name: self.bg_then_refresh([f"{BIN}/hypr-audio-output", n], self.refresh_sound)),
+                        False, False, 0)
+                self.outputs.show_all()
+
+            bg(read_outs, apply_outs)
+
+    # ---- 网络 ----
+    def refresh_net(self):
+        def done(st):
+            self.wifi = st
+            active = next((n["ssid"] for n in st["nets"] if n["active"]), None)
+            self.t_wifi.set(st["radio"], active or ("未连接" if st["radio"] else "已关闭"))
+            clear(self.net_body)
+            for w in st["wired"]:
+                self.net_body.pack_start(ListRow("", f"有线 · {w}", "已连接", True), False, False, 0)
+            if not st["radio"]:
+                self.net_body.pack_start(label("Wi-Fi 已关闭", "subtle"), False, False, 2)
+            for n in st["nets"]:
+                bars = "▂▄▆█"[:max(1, min(4, n["signal"] // 25 + 1))]
+                sub = ("已连接 " if n["active"] else "") + bars
+                icon = "" if n["secure"] and not n["known"] else ""
+                tip = None if n["known"] or not n["secure"] else "新网络：会打开 KDE 网络设置输入密码"
+                self.net_body.pack_start(ListRow(icon, n["ssid"], sub, n["active"],
+                                                 lambda n=n: self.connect_wifi(n), tip), False, False, 0)
+            self.net_body.show_all()
+        bg(wifi_state, done)
+
+    def connect_wifi(self, n):
+        if n["active"]:
+            cmd = ["nmcli", "con", "down", "id", n["ssid"]]
+        elif n["known"]:
+            cmd = ["nmcli", "con", "up", "id", n["ssid"]]
+        elif not n["secure"]:
+            cmd = ["nmcli", "dev", "wifi", "connect", n["ssid"]]
+        else:
+            self.launch(["kcmshell6", "kcm_networkmanagement"])
+            return
+        self.t_wifi.set(True, "连接中…")
+        self.bg_then_refresh(cmd, self.refresh_net, timeout=30)
+
+    def rescan(self):
+        self.t_wifi.set(self.t_wifi.get_style_context().has_class("on"), "扫描中…")
+        self.bg_then_refresh(["nmcli", "dev", "wifi", "rescan"], self.refresh_net, timeout=15)
+
+    def toggle_wifi(self):
+        on = getattr(self, "wifi", {}).get("radio", False)
+        self.bg_then_refresh(["nmcli", "radio", "wifi", "off" if on else "on"], self.refresh_net)
+
+    # ---- 蓝牙 ----
+    def refresh_bt(self):
+        def done(st):
+            self.bt = st
+            conn = [d["name"] for d in st["devs"] if d["connected"]]
+            if not st["present"]:
+                sub = "没有适配器"
+            elif not st["powered"]:
+                sub = "已关闭"
+            else:
+                sub = conn[0] if len(conn) == 1 else (f"{len(conn)} 台已连接" if conn else "未连接")
+            self.t_bt.set(st["powered"], sub)
+            clear(self.bt_body)
+            if not st["devs"]:
+                self.bt_body.pack_start(label("没有已配对的设备", "subtle"), False, False, 2)
+            for d in st["devs"]:
+                sub = ("已连接" if d["connected"] else "连接") + (f" · {d['battery']}%" if d["battery"] else "")
+                self.bt_body.pack_start(ListRow("", d["name"], sub, d["connected"],
+                                                lambda d=d: self.toggle_device(d)), False, False, 0)
+            self.bt_body.set_sensitive(st["powered"])
+            self.bt_body.show_all()
+        bg(bt_state, done)
+
+    def toggle_device(self, d):
+        self.bg_then_refresh(["bluetoothctl", "disconnect" if d["connected"] else "connect", d["mac"]],
+                             self.refresh_bt, timeout=20)
+
+    def toggle_bt(self):
+        on = getattr(self, "bt", {}).get("powered", False)
+        self.bg_then_refresh(["bluetoothctl", "power", "off" if on else "on"], self.refresh_bt)
+
+    # ---- 其它开关 ----
+    def refresh_toggles(self):
+        def done(st):
+            self.tog = st
+            self.t_dnd.set(st["dnd"], "开" if st["dnd"] else "关")
+            self.t_night.set(st["night"], "4000K" if st["night"] else "关")
+            self.t_awake.set(st["awake"], "不锁屏" if st["awake"] else "10 分钟锁屏")
+        bg(toggles_state, done)
+
+    def toggle_dnd(self):
+        self.bg_then_refresh(["swaync-client", "-d", "-sw"], self.refresh_toggles)
+
+    def toggle_night(self):
+        self.bg_then_refresh([f"{BIN}/hypr-toggle-nightlight"], self.refresh_toggles)
+
+    def toggle_awake(self):
+        self.bg_then_refresh([f"{BIN}/hypr-toggle-idle"], self.refresh_toggles)
+
+    def toggle_mic(self):
+        bg(lambda: toggle_audio_mute("@DEFAULT_AUDIO_SOURCE@"), lambda _: self.refresh_sound(outputs=False))
+
+    # ---- 公共 ----
+    def bg_then_refresh(self, cmd, refresh, timeout=10):
+        bg(lambda: run(cmd, timeout=timeout), lambda _r: refresh())
+
+    def refresh_all(self):
+        self.refresh_toggles()
+        self.refresh_sound()
+        self.refresh_net()
+        self.refresh_bt()
+
+    def poll(self):
+        """开着时每 3 秒刷新开关和音量（别处改了也能跟上）。"""
+        self.refresh_toggles()
+        if not (self.vol.has_grab() or self.mic.has_grab()):
+            self.refresh_sound(outputs=False)
+        return True
+
+
+if __name__ == "__main__":
+    sys.exit(main("hypr-quick-panel", Panel))

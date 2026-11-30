@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+# 通过 DDC/CI 直接控制显示器硬件：切输入源、亮度、音量、静音（思路照 monitor_block）。
+#   hypr-ddc                                   弹 fuzzel 菜单（面板见 hypr-ddc-panel，Super+Alt+D）
+#   hypr-ddc input  left|right hdmi1|hdmi2|dp|usbc|home
+#   hypr-ddc bright left|right|both +10|-10|0-100
+#   hypr-ddc volume left|right|both +5|-5|0-100
+#   hypr-ddc mute   left|right|both            静音开关
+#   hypr-ddc info                              每行一台：屏 序列号 本机口 总线参数 是否已软关闭 最后切到的口 型号 标签 可切的口 能否DDC
+#   hypr-ddc probe                             重新探测每台屏（支不支持 DDC/CI、有哪些输入口、本机接在哪个口）
+#
+# 在任意机器上自动按横坐标发现外接显示器（跳过笔记本内屏 eDP/LVDS/DSI），走标准 MCCS 指令：
+#   - 每台屏第一次用到时探测一次：读当前输入源（VCP 0x60）当作「本机口」，读能力串得到它有哪些输入口，
+#     记在 ~/.local/state/hypr/ddc-caps。之后换了线就跑一次 hypr-ddc probe。
+#   - 有的显示器需要先发厂商专有的输入切换码再补发标准 MCCS 0x60 才可靠（如果有需要，
+#     在下面的 send_input 里给自己的显示器补厂商码序列即可）。
+#   - 不回应 DDC/CI 的屏（例如某型号 EIZO 走 HDMI 时 0x37 地址只回全零）标记为不可控，
+#     亮度 / 音量 / 输入源都跳过它，面板里只留「在本机关闭」。这个结果只记到本次登录结束。
+set -uo pipefail
+
+declare -A serial=() desc_map=() model_map=() name_map=() home=() ports=() ddc_ok=() cn=([both]=全部)
+SIDES=()
+
+init_monitors() {
+  local mons_json
+  mons_json="$(hyprctl -j monitors all 2>/dev/null || echo '[]')"
+
+  # 通用外接显示器自动发现（排除内建面板 eDP / LVDS / DSI）
+  mapfile -t rows < <(
+    printf '%s' "$mons_json" | jq -r '
+      [ .[] | select((.name | test("^(eDP|LVDS|DSI)-"; "i")) | not) ]
+      | sort_by(.x, .name)
+      | .[:2][]
+      | [ .name, (.description // .name), (.model // .name), (.serial // "-") ]
+      | @tsv
+    ' 2>/dev/null
+  )
+  local count="${#rows[@]}"
+  if (( count == 1 )); then
+    IFS=$'\t' read -r m_name m_desc m_model m_sn <<< "${rows[0]}"
+    SIDES=(left)
+    name_map[left]="$m_name"; desc_map[left]="$m_desc"; model_map[left]="$m_model"; serial[left]="${m_sn:--}"
+    cn[left]=外接屏; cn[both]=外接屏
+  elif (( count >= 2 )); then
+    local idx=0 s
+    for s in left right; do
+      IFS=$'\t' read -r m_name m_desc m_model m_sn <<< "${rows[$idx]}"
+      SIDES+=("$s")
+      name_map[$s]="$m_name"; desc_map[$s]="$m_desc"; model_map[$s]="$m_model"; serial[$s]="${m_sn:--}"
+      idx=$((idx + 1))
+    done
+    cn[left]=左屏; cn[right]=右屏; cn[both]=两台
+  fi
+  for s in "${SIDES[@]}"; do load_caps "$s"; done
+}
+
+declare -A stdcode=([hdmi1]="0x11" [hdmi2]="0x12" [dp]="0x0f" [dp2]="0x10" [usbc]="0x1b")
+declare -A codeport=([11]=hdmi1 [12]=hdmi2 [0f]=dp [10]=dp2 [1b]=usbc)
+declare -A portname=([hdmi1]="HDMI 1" [hdmi2]="HDMI 2" [dp]="DP" [dp2]="DP 2" [usbc]="USB-C")
+
+state="$HOME/.local/state/hypr/ddc-input"
+caps_file="$HOME/.local/state/hypr/ddc-caps"   # 每行：序列号 本机口 逗号分隔的输入口
+run_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+lockfile="$run_dir/hypr-ddc.lock"
+bus_cache="$run_dir/hypr-ddc-buses"            # 每行：接口名 I2C 总线号（ddcutil detect 的结果）
+
+note() { notify-send -t 2000 -h string:x-canonical-private-synchronous:hypr-ddc "显示器" "$1"; }
+
+with_ddc_lock() {
+  local mode="$1"; shift
+  exec 9>"$lockfile"
+  if [[ "$mode" == "nonblock" ]]; then
+    flock -n 9 || exit 0
+  else
+    flock -w 8 9 || { note "显示器正忙，请稍后再试"; exit 1; }
+  fi
+  "$@"
+}
+
+target_args() {
+  local s="$1" name="${name_map[$1]:-}" dir i2c=
+  if [[ -n $name ]]; then
+    for dir in /sys/class/drm/card*-"$name"/; do
+      [[ -d $dir ]] || continue
+      for i2c in "$dir"i2c-*; do [[ -e $i2c ]] && break; i2c=; done
+      [[ -z $i2c && -e ${dir}ddc ]] && i2c=$(readlink -f "${dir}ddc")
+    done
+  fi
+  i2c=${i2c##*/i2c-}
+  # NVIDIA 驱动的接口在 sysfs 里没有 ddc / i2c 链接：让 ddcutil 按 EDID 对一次，结果记到本次登录结束
+  if [[ ! $i2c =~ ^[0-9]+$ && -n $name ]]; then
+    grep -qs "^$name " "$bus_cache" || ddcutil detect --brief 2>/dev/null | awk '
+      /I2C bus:/       { bus = $NF; sub(/.*i2c-/, "", bus) }
+      /DRM connector:/ { c = $NF; sub(/^card[0-9]+-/, "", c); if (bus != "") print c, bus; bus = "" }
+    ' > "$bus_cache"
+    i2c=$(awk -v n="$name" '$1 == n { print $2; exit }' "$bus_cache" 2>/dev/null)
+    [[ -e /dev/i2c-$i2c ]] || i2c=
+  fi
+  if [[ $i2c =~ ^[0-9]+$ ]]; then
+    echo --bus "$i2c" --skip-ddc-checks
+  elif [[ -n "${serial[$s]:-}" && "${serial[$s]}" != "-" ]]; then
+    echo --sn "${serial[$s]}"
+  else
+    echo --display 1
+  fi
+}
+
+# shellcheck disable=SC2046
+ddc() { local s=$1; shift; ddcutil $(target_args "$s") --noverify "$@" 2>/dev/null; }
+
+sides() { [[ $1 == both ]] && echo "${SIDES[*]}" || echo "$1"; }
+
+caps_key() { local k="${serial[$1]:--}"; [[ $k == - || -z $k ]] && k="${name_map[$1]}"; echo "${k// /_}"; }
+
+# 接口类型决定「本机口」只可能是哪一类：HDMI 接口对 HDMI 口，DP 接口（含 USB-C 转出来的）对 DP / USB-C
+port_fits() {
+  case "${name_map[$1]:-}" in
+    HDMI*) [[ $2 == hdmi* ]] ;;
+    DP*)   [[ $2 == dp* || $2 == usbc ]] ;;
+    *)     return 0 ;;
+  esac
+}
+default_home() { case "${name_map[$1]:-}" in HDMI*) echo hdmi1 ;; *) echo dp ;; esac; }
+
+# 实际问一次显示器。成功：写 caps_file；不回应：留个本次登录有效的标记
+probe() {
+  local s=$1 key cur list c p found=() h
+  key=$(caps_key "$s")
+  cur=$(ddc "$s" getvcp 60 --terse | awk '$1 == "VCP" && $3 == "SNC" { sub(/^x/, "", $4); print tolower($4) }')
+  if [[ -z $cur ]]; then
+    # 读亮度再确认一次：有的屏不报输入源但别的能用
+    [[ -n $(getvcp "$s" 10) ]] || { : > "$run_dir/hypr-ddc-none-$key"; return 1; }
+  fi
+  rm -f "$run_dir/hypr-ddc-none-$key"
+  list=$(ddc "$s" capabilities --terse | grep -oiE '[( ]60\([^)]*\)' | head -1 | sed -E 's/^.60\(//; s/\)$//')
+  for c in ${list,,}; do p=${codeport[$c]:-}; [[ -n $p ]] && found+=("$p"); done
+  (( ${#found[@]} > 0 )) || found=(hdmi1 hdmi2 dp usbc)
+  h=${codeport[${cur:-zz}]:-}
+  [[ -n $h ]] && port_fits "$s" "$h" || h=$(default_home "$s")
+  mkdir -p "$(dirname "$caps_file")"; touch "$caps_file"
+  local tmp; tmp="$(mktemp "${caps_file}.XXXXXX")"
+  { grep -v "^$key " "$caps_file" || true; echo "$key $h $(IFS=,; echo "${found[*]}")"; } > "$tmp" && mv "$tmp" "$caps_file"
+}
+
+load_caps() {
+  local s=$1 key line
+  key=$(caps_key "$s")
+  line=$(grep -m1 "^$key " "$caps_file" 2>/dev/null)
+  if [[ -z $line && ! -e "$run_dir/hypr-ddc-none-$key" ]] && ! hypr_disabled "$s"; then
+    # 第一次见到这台屏，而且它正显示着本机：探测一次（软关闭着的时候问不准，等它回来再说）
+    probe "$s" && line=$(grep -m1 "^$key " "$caps_file" 2>/dev/null)
+  fi
+  if [[ -n $line ]]; then
+    read -r _ home["$s"] ports["$s"] <<< "$line"
+    ports[$s]=${ports[$s]//,/ }; ddc_ok[$s]=1
+  else
+    home[$s]=$(default_home "$s"); ports[$s]="hdmi1 hdmi2 dp usbc"
+    [[ -e "$run_dir/hypr-ddc-none-$key" ]] && ddc_ok[$s]=0 || ddc_ok[$s]=1
+  fi
+}
+
+has_ddc() { [[ ${ddc_ok[$1]:-1} == 1 ]]; }
+
+ensure_monitors() {
+  (( ${#SIDES[@]} > 0 )) || { note "未检测到支持 DDC/CI 的外接显示器"; exit 0; }
+}
+
+check_side() {
+  ensure_monitors
+  [[ -n ${desc_map[$1]:-} || ($1 == both && ${2:-} == allow_both) ]] || { echo "未知屏幕: $1" >&2; exit 2; }
+}
+
+hypr_disabled() {
+  hyprctl -j monitors all | jq -e --arg d "${desc_map[$1]}" --arg n "${name_map[$1]:-}" \
+    'any(.[]; (.description == $d or .name == $n) and .disabled)' >/dev/null
+}
+
+getvcp() { ddc "$1" getvcp "$2" --terse | awk '$1=="VCP" && $3=="C" {print $4, $5}'; }
+
+adjust() {
+  local code=$1 label=$2 target=$3 arg=$4 s cur max new out=()
+  [[ $arg =~ ^[+-]?[0-9]+$ ]] || { echo "无效数值: $arg" >&2; exit 2; }
+  for s in $(sides "$target"); do
+    if ! has_ddc "$s"; then
+      [[ $target == both ]] || out+=("${cn[$s]} 不支持 DDC/CI")
+      continue
+    fi
+    if [[ $arg == [+-]* ]]; then
+      read -r cur max < <(getvcp "$s" "$code")
+      [[ ${cur:-} =~ ^[0-9]+$ ]] || { out+=("${cn[$s]} 读取失败"); continue; }
+      [[ ${max:-} =~ ^[0-9]+$ ]] || max=100
+      # 先去掉正负号再按十进制算：10#-10 在 bash 里是语法错误，减亮度 / 音量会直接报错
+      if [[ $arg == -* ]]; then new=$(( 10#$cur - 10#${arg#-} )); else new=$(( 10#$cur + 10#${arg#+} )); fi
+      max=$(( 10#$max ))
+    else
+      new=$(( 10#$arg )); max=100
+    fi
+    ((new < 0)) && new=0; ((new > max)) && new=$max
+    if ddc "$s" setvcp "$code" "$new"; then out+=("${cn[$s]} $new"); else out+=("${cn[$s]} 设置失败"); fi
+  done
+  (( ${#out[@]} > 0 )) || out=("没有能通过 DDC/CI 控制的显示器")
+  note "$label：$(IFS='，'; echo "${out[*]}")"
+}
+
+mute_toggle() {
+  local s v out=()
+  for s in $(sides "$1"); do
+    has_ddc "$s" || continue
+    v=$(ddc "$s" getvcp 8d --terse | awk '{print $NF}')
+    if [[ $v == x01 ]]; then ddc "$s" setvcp 8d 2 && out+=("${cn[$s]} 已取消静音")
+    else ddc "$s" setvcp 8d 1 && out+=("${cn[$s]} 已静音"); fi
+  done
+  note "$(IFS='，'; echo "${out[*]:-静音切换失败}")"
+}
+
+send_input() {
+  local s=$1 port=$2 ok=0
+  ddc "$s" setvcp 60 "${stdcode[$port]}" && ok=1
+  ((ok))
+}
+
+switch_input() {
+  local s=$1 port=$2 ok=0
+  [[ $port == home ]] && port=${home[$s]}
+  [[ -n ${stdcode[$port]:-} ]] || { echo "未知接口: $port" >&2; exit 2; }
+
+  if [[ $port == "${home[$s]}" ]]; then
+    # 切回本机：不管 DDC 成不成功都要把屏在 Hyprland 里重新打开，否则这块屏就再也回不来了。
+    # 屏在别的输入源上、本机这路又没信号时，有的显示器不理 DDC：先发一次，打开输出后再补发
+    has_ddc "$s" && send_input "$s" "$port" && ok=1
+    if hypr_disabled "$s"; then
+      ~/.local/bin/hypr-monitor-solo restore
+      if has_ddc "$s"; then
+        for _ in 1 2; do sleep 1.5; send_input "$s" "$port" && ok=1; done
+      fi
+    fi
+    if ((ok)); then note "${cn[$s]} → ${portname[$port]}（本机）"
+    elif has_ddc "$s"; then note "${cn[$s]} 已在本机打开，但 DDC 切换失败，请用显示器按键切到 ${portname[$port]}"
+    else note "${cn[$s]} 已在本机打开（不支持 DDC/CI，请用显示器按键切回来）"; fi
+  else
+    has_ddc "$s" || { note "${cn[$s]} 不支持 DDC/CI，没法从这里切输入源"; exit 1; }
+    [[ " ${ports[$s]} " == *" $port "* ]] || { note "${cn[$s]} 没有 ${portname[$port]} 接口"; exit 1; }
+    send_input "$s" "$port" || { note "${cn[$s]}切换到 ${portname[$port]} 失败"; exit 1; }
+    if (( ${#SIDES[@]} >= 2 )); then
+      # 按描述（没有就按接口名）点名关哪一台：两个脚本各自推断左右的规则不同，带内屏的笔记本上会关错屏
+      hypr_disabled "$s" || ~/.local/bin/hypr-monitor-solo off "${desc_map[$s]:-${name_map[$s]}}"
+      note "${cn[$s]} → ${portname[$port]}，已在本机软关闭"
+    else
+      note "${cn[$s]} → ${portname[$port]}"
+    fi
+  fi
+  mkdir -p "$(dirname "$state")"; touch "$state"
+  local tmp
+  tmp="$(mktemp "${state}.XXXXXX")"
+  { grep -v "^$s " "$state" || true; echo "$s $port"; } > "$tmp" && mv "$tmp" "$state"
+}
+
+menu() {
+  ensure_monitors
+  local s p items=() line
+  for s in "${SIDES[@]}"; do
+    items+=("${cn[$s]}  切回本机（${portname[${home[$s]}]}）	input $s home")
+    has_ddc "$s" || continue
+    for p in ${ports[$s]}; do
+      [[ $p == "${home[$s]}" ]] && continue
+      items+=("${cn[$s]}  切到 ${portname[$p]}	input $s $p")
+    done
+  done
+  for p in 100 70 40 10; do items+=("${cn[both]}  亮度 $p	bright both $p"); done
+  items+=("${cn[both]}  静音开关	mute both")
+  line=$(printf '%s\n' "${items[@]}" | cut -f1 | fuzzel --dmenu -p '显示器 ' --width 34 --lines 14) || exit 0
+  local cmd
+  cmd=$(printf '%s\n' "${items[@]}" | awk -F'\t' -v l="$line" '$1 == l {print $2; exit}')
+  # shellcheck disable=SC2086
+  [[ -n $cmd ]] && main $cmd
+}
+
+main() {
+  init_monitors
+  case "${1:-}" in
+    "") menu ;;
+    input)  check_side "${2:-}"; with_ddc_lock block switch_input "$2" "${3:-}" ;;
+    bright) check_side "${2:-}" allow_both
+            local m=block; [[ "${3:-}" == [+-]* ]] && m=nonblock
+            with_ddc_lock "$m" adjust 10 亮度 "$2" "${3:?缺少数值}" ;;
+    volume) check_side "${2:-}" allow_both
+            local m=block; [[ "${3:-}" == [+-]* ]] && m=nonblock
+            with_ddc_lock "$m" adjust 62 音量 "$2" "${3:?缺少数值}" ;;
+    mute)   check_side "${2:-}" allow_both; with_ddc_lock block mute_toggle "$2" ;;
+    info)
+      local s last dis
+      for s in "${SIDES[@]}"; do
+        last=$(awk -v s="$s" '$1 == s {print $2}' "$state" 2>/dev/null)
+        hypr_disabled "$s" && dis=1 || dis=0
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+          "$s" "${serial[$s]}" "${home[$s]}" "$(target_args "$s")" "$dis" "${last:--}" "${model_map[$s]}" "${cn[$s]}" \
+          "${ports[$s]// /,}" "${ddc_ok[$s]:-1}"
+      done ;;
+    probe)
+      local s
+      rm -f "$bus_cache"
+      for s in "${SIDES[@]}"; do
+        if hypr_disabled "$s"; then echo "${cn[$s]}（${model_map[$s]}）：在本机关闭着，跳过"; continue; fi
+        if with_ddc_lock block probe "$s"; then
+          load_caps "$s"
+          echo "${cn[$s]}（${model_map[$s]}）：本机口 ${portname[${home[$s]}]}，输入口 ${ports[$s]}"
+        else
+          echo "${cn[$s]}（${model_map[$s]}）：不回应 DDC/CI"
+        fi
+      done ;;
+    *) sed -n '2,9p' "$0" >&2; exit 2 ;;
+  esac
+}
+
+main "$@"

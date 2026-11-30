@@ -1,0 +1,68 @@
+/* Tokyo Night, high contrast */
+@define-color tn_fg     #c0caf5;
+@define-color tn_bg     #1a1b26;
+@define-color tn_accent #7aa2f7;
+@define-color tn_soft   #a9b1d6;
+@define-color tn_muted  #737aa2;
+@define-color tn_red    #f7768e;
+
+* {
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+  font-family: "JetBrains Mono", "Font Awesome 6 Free Solid", "Font Awesome 7 Free Solid", "Font Awesome 6 Brands Regular", "Font Awesome 7 Brands", "Noto Sans CJK SC";
+  font-size: 12px;
+}
+
+window#waybar {
+  background-color: alpha(@tn_bg, 0.95);
+  color: @tn_fg;
+}
+
+/* 左边先是本屏的工作区（只列这块屏上存在的，后面跟窗口图标），
+   这块屏正在显示的那个是淡蓝底，焦点所在的那个是实心蓝底；再往右，竖线和箭头之后是另一块屏上的工作区（custom/ws-other），
+   箭头指向那块屏所在的方向，它正在显示的那个带下划线。没出现的编号就是空的，哪块屏都没有。 */
+#workspaces { margin-left: 4px; }
+#workspaces button {
+  all: initial;
+  padding: 0 8px;
+  margin: 3px 2px;
+  border-radius: 4px;
+  color: @tn_soft;
+  font-family: "JetBrains Mono", "Font Awesome 6 Free Solid", "Font Awesome 7 Free Solid", "Font Awesome 6 Brands Regular", "Font Awesome 7 Brands";
+  font-size: 12px;
+}
+#workspaces button.visible { background-color: alpha(@tn_accent, 0.3); color: @tn_fg; }
+#workspaces button.active { background-color: @tn_accent; color: @tn_bg; }
+#workspaces button.urgent { background-color: @tn_red; color: @tn_bg; }
+#workspaces button:hover  { background-color: alpha(@tn_soft, 0.2); color: @tn_fg; }
+#workspaces button.active:hover { background-color: @tn_accent; color: @tn_bg; }
+
+#custom-ws-other {
+  margin-left: 6px;
+  padding-left: 12px;
+  border-left: 1px solid alpha(@tn_muted, 0.6);
+  font-family: "JetBrains Mono", "Font Awesome 6 Free Solid", "Font Awesome 7 Free Solid", "Font Awesome 6 Brands Regular", "Font Awesome 7 Brands";
+}
+
+#custom-logo { margin: 0 8px 0 12px; font-size: 13px; color: @tn_accent; }
+#clock { color: @tn_fg; font-weight: bold; }
+
+#tray, #custom-idle, #custom-monitor, #custom-notification, #bluetooth, #network, #pulseaudio, #cpu, #memory, #battery, #custom-power {
+  color: @tn_fg;
+  min-width: 12px;
+  margin: 0 7px;
+}
+#battery.charging, #battery.plugged { color: @tn_accent; }
+#battery.warning, #battery.critical:not(.charging) { color: @tn_red; }
+#custom-power { margin-right: 14px; color: @tn_red; }
+#pulseaudio.muted, #network.disconnected, #bluetooth.disabled, #bluetooth.off { color: @tn_muted; }
+
+#custom-idle.normal { color: @tn_muted; }
+#custom-idle.awake  { color: @tn_accent; }
+
+tooltip { background: @tn_bg; border: 1px solid @tn_accent; }
+tooltip label { color: @tn_fg; padding: 2px; }
+
+#custom-notification.notification, #custom-notification.dnd-notification { color: @tn_accent; }
+#custom-notification.dnd-none, #custom-notification.dnd-notification { color: @tn_muted; }

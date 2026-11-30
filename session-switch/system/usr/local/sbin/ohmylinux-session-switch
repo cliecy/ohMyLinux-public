@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# 结束当前用户的全部会话，再让 SDDM 自动登录到指定会话（只生效一次）。
+#   ohmylinux-session-switch hyprland|kde|gaming
+# 安全边界：
+#   1. 仅允许目标用户在本地物理座位 seat0 上拥有未锁屏的活跃图形会话时触发（防 SSH / 锁屏绕过）；
+#   2. 一次性配置命名为 zz-ohmylinux-oneshot.conf（字典序排在 kde_settings.conf 之后），
+#      并配合 tmpfiles.d 开机自动清理防止崩溃/断电残留永久免密登录；
+#   3. 等待新会话时精确轮询 seat0 上的新图形会话，不受后台 SSH 或残留进程干扰。
+set -euo pipefail
+
+ONESHOT=/etc/sddm.conf.d/zz-ohmylinux-oneshot.conf
+LEGACY_ONESHOT=/etc/sddm.conf.d/99-ohmylinux-oneshot.conf
+SESSION_DIRS=(/run/current-system/sw/share/wayland-sessions /usr/share/wayland-sessions)
+
+session_file() {
+  case "$1" in
+    hyprland) echo hyprland.desktop ;;
+    kde)      echo plasma.desktop ;;
+    gaming)   echo gamescope-session-steam.desktop ;;
+    *) return 1 ;;
+  esac
+}
+
+has_session_file() {
+  local f d
+  f="$(session_file "$1")" || return 1
+  for d in "${SESSION_DIRS[@]}"; do
+    [[ -f "$d/$f" ]] && return 0
+  done
+  return 1
+}
+
+# 返回 $1 用户当前在 seat0 上活跃图形会话的 session ID（未锁屏时返回 0 并打印 ID，否则返回 1）
+active_unlocked_seat0_session() {
+  local user="$1" uid sid u seat active state locked stype
+  uid="$(id -u "$user")"
+  # 锁屏进程或锁屏标记文件存在时一律视为已锁屏
+  pgrep -u "$uid" -x hyprlock >/dev/null 2>&1 && return 1
+  pgrep -u "$uid" -x kscreenlocker_greet >/dev/null 2>&1 && return 1
+  [[ -e "/run/user/$uid/hypr-locked" ]] && return 1
+
+  while read -r sid _ u seat _; do
+    [[ "$u" == "$user" && "$seat" == "seat0" ]] || continue
+    active="$(loginctl show-session "$sid" -p Active --value 2>/dev/null || true)"
+    state="$(loginctl show-session "$sid" -p State --value 2>/dev/null || true)"
+    locked="$(loginctl show-session "$sid" -p LockedHint --value 2>/dev/null || true)"
+    stype="$(loginctl show-session "$sid" -p Type --value 2>/dev/null || true)"
+    if [[ "$active" == "yes" && "$state" == "active" && "$locked" != "yes" ]] \
+       && [[ "$stype" == "wayland" || "$stype" == "x11" ]]; then
+      echo "$sid"
+      return 0
+    fi
+  done < <(loginctl list-sessions --no-legend 2>/dev/null)
+  return 1
+}
+
+# 检查 seat0 上是否已经为 $1 建立了新的图形会话（排除旧会话 ID $2）
+has_new_seat0_graphical_session() {
+  local user="$1" old_sid="${2:-}" sid u seat state stype
+  while read -r sid _ u seat _; do
+    [[ "$u" == "$user" && "$seat" == "seat0" && "$sid" != "$old_sid" ]] || continue
+    state="$(loginctl show-session "$sid" -p State --value 2>/dev/null || true)"
+    stype="$(loginctl show-session "$sid" -p Type --value 2>/dev/null || true)"
+    if [[ "$state" == "active" || "$state" == "online" ]] \
+       && [[ "$stype" == "wayland" || "$stype" == "x11" ]]; then
+      return 0
+    fi
+  done < <(loginctl list-sessions --no-legend 2>/dev/null)
+  return 1
+}
+
+if [[ "${1:-}" == --run ]]; then
+  target="$2" user="$3"
+  session="$(session_file "$target")"
+  uid="$(id -u "$user")"
+
+  old_sid="$(active_unlocked_seat0_session "$user")" || {
+    echo "拒绝切换：用户 $user 在 seat0 上没有未锁屏的活跃图形会话" >&2
+    exit 1
+  }
+
+  # 出任何意外都要把登录界面拉回来，并且不留下自动登录配置
+  trap 'rm -f "$ONESHOT" "$LEGACY_ONESHOT"; systemctl start display-manager.service' EXIT
+
+  mkdir -p "$(dirname "$ONESHOT")"
+  printf '[Autologin]\nUser=%s\nSession=%s\nRelogin=false\n' "$user" "$session" > "$ONESHOT"
+
+  systemctl stop display-manager.service
+  # 开了 linger 的用户：会话全部结束后 logind 仍保留用户对象和 user@<uid>.service，
+  # 所以要显式停掉用户管理器，并改用 user@ 是否还活着来判断（下次登录时 logind 会重新拉起）。
+  # 代价：靠 linger 在后台跑的 systemd --user 任务会在切换会话时一并结束。
+  linger="$(loginctl show-user "$user" -p Linger --value 2>/dev/null || true)"
+  user_alive() {
+    if [[ "$linger" == "yes" ]]; then
+      systemctl is-active --quiet "user@$uid.service"
+    else
+      loginctl show-user "$user" >/dev/null 2>&1
+    fi
+  }
+
+  loginctl terminate-user "$user" 2>/dev/null || true
+  if [[ "$linger" == "yes" ]]; then
+    systemctl stop --no-block "user@$uid.service" 2>/dev/null || true
+  fi
+  for _ in $(seq 40); do
+    user_alive || break
+    sleep 0.5
+  done
+  if user_alive; then
+    systemctl kill -s SIGKILL "user@$uid.service" 2>/dev/null || true
+    loginctl kill-user -s SIGKILL "$user" 2>/dev/null || true
+    for _ in $(seq 20); do
+      user_alive || break
+      sleep 0.5
+    done
+  fi
+
+  systemctl start display-manager.service
+  # 等 SDDM 在 seat0 上真正建立新的图形会话后再由 EXIT trap 删掉一次性配置
+  for _ in $(seq 120); do
+    has_new_seat0_graphical_session "$user" "$old_sid" && break
+    sleep 0.5
+  done
+  exit 0
+fi
+
+target="${1:-}"
+if ! session_file "$target" >/dev/null; then
+  echo "用法：$0 hyprland|kde|gaming" >&2
+  exit 2
+fi
+has_session_file "$target" || { echo "找不到会话文件 $(session_file "$target")" >&2; exit 1; }
+
+if [[ $EUID -ne 0 ]]; then
+  active_unlocked_seat0_session "$(id -un)" >/dev/null || {
+    echo "拒绝切换：当前不在未锁屏的本地图形会话中" >&2
+    exit 1
+  }
+  # NixOS：通过 D-Bus + Polkit 触发系统级模板服务（不受 Steam bwrap no_new_privs 限制）；
+  # --no-ask-password：SSH 里 Polkit 不放行时别卡在密码提示上，直接走下面的 sudo -n
+  systemctl start --no-block --no-ask-password "ohmylinux-session-switch@${target}.service" 2>/dev/null && exit 0
+  exec sudo -n "$0" "$target"
+fi
+
+user="${SUDO_USER:-}"
+[[ -n "$user" && "$user" != "root" ]] || { echo "需要由普通桌面用户通过 sudo 运行" >&2; exit 1; }
+active_unlocked_seat0_session "$user" >/dev/null || {
+  echo "拒绝切换：用户 $user 在 seat0 上没有未锁屏的活跃图形会话" >&2
+  exit 1
+}
+systemd-run --quiet --collect --unit=ohmylinux-session-switch \
+  "$0" --run "$target" "$user"

@@ -1,0 +1,13 @@
+show=drun
+prompt=搜索应用
+width=640
+height=420
+location=center
+allow_images=true
+image_size=24
+insensitive=true
+matching=fuzzy
+no_actions=true
+hide_scroll=true
+term=alacritty
+key_expand=Tab

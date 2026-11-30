@@ -1,0 +1,7 @@
+#!/bin/sh
+# D-Bus activation for org.freedesktop.Notifications, per session
+export PATH="/run/wrappers/bin:/etc/profiles/per-user/${USER:-$(id -un)}/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:$HOME/.local/bin:$PATH"
+case "$XDG_CURRENT_DESKTOP" in
+  *Hyprland*) exec swaync ;;
+  *) exec plasma_waitforname org.freedesktop.Notifications ;;
+esac

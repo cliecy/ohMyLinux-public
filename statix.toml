@@ -1,0 +1,2 @@
+# Keep topic-grouped sections in NixOS modules readable instead of forcing giant merged attrsets.
+disabled = [ "repeated_keys" ]

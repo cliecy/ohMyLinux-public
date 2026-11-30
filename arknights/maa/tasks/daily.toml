@@ -1,0 +1,40 @@
+# 日常一条龙：maa daily
+# 各任务的参数含义见 https://maa.plus/docs/zh-cn/protocol/integration.html
+
+[[tasks]]
+type = "StartUp"
+params = { client_type = "Official", start_game_enabled = true }
+
+[[tasks]]
+type = "Recruit"
+[tasks.params]
+refresh = true
+select = [4]
+confirm = [3, 4]
+times = 4
+
+[[tasks]]
+type = "Infrast"
+[tasks.params]
+mode = 0
+facility = ["Mfg", "Trade", "Power", "Control", "Reception", "Office", "Dorm"]
+drones = "Money"
+threshold = 0.3
+replenish = true
+
+[[tasks]]
+type = "Fight"
+# stage 留空 = 打上次作战的关卡；不吃药、不碎石。
+params = { stage = "", medicine = 0, stone = 0 }
+
+[[tasks]]
+type = "Mall"
+[tasks.params]
+shopping = true
+credit_fight = false
+buy_first = ["招聘许可", "龙门币"]
+blacklist = ["家具零件", "碳"]
+
+[[tasks]]
+type = "Award"
+params = { award = true, mail = true }

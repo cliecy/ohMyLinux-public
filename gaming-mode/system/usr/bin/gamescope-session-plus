@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+
+declare -r CLIENT=$1
+
+# Script to start the session used by Valve with minor tweaks for ChimeraOS.
+#
+# ohMyLinux 加了三层兜底，避免开机自动进 Gaming Mode 失败后掉回 SDDM 要密码：
+#   1. 启动前先等显示器：开机太快时显示器还没唤醒，所有接口都是 disconnected，
+#      gamescope 会报 "cannot find any connected connector" 直接崩；
+#   2. gamescope / Steam 异常退出就重试（每次重试前同样先等显示器）；
+#   3. 连续 MAX_SHORT_FAILURES 次在 SHORT_SESSION 秒内失败，就在这个会话里原地换成 Hyprland。
+#      Hyprland 没有显示器也能起来，显示器之后接上会自动点亮；不用密码，SSH 照样能进。
+# 正常退出（Steam 里「退出到桌面」等）和被「切换到桌面」结束会话时不重试、不兜底。
+
+DISPLAY_TIMEOUT=${OHMYLINUX_GAMING_DISPLAY_TIMEOUT:-30}
+SHORT_SESSION=${OHMYLINUX_GAMING_SHORT_SESSION:-60}
+MAX_SHORT_FAILURES=${OHMYLINUX_GAMING_MAX_FAILURES:-2}
+DRM_DIR=${OHMYLINUX_DRM_DIR:-/sys/class/drm}
+UNIT="gamescope-session-plus@${CLIENT}.service"
+
+log() {
+	echo "ohmylinux-gaming: $*" >&2
+	logger -t ohmylinux-gaming -- "$*" 2>/dev/null || true
+}
+
+# 任意一张显卡上有任意一个接口显示「已连接」即可（Writeback 之类的虚拟接口是 unknown，不算）
+display_connected() {
+	local s
+	for s in "$DRM_DIR"/card*-*/status; do
+		[[ -r "$s" ]] && [[ "$(<"$s")" == connected ]] && return 0
+	done
+	return 1
+}
+
+wait_for_display() {
+	local i
+	display_connected && return 0
+	log "还没有检测到已连接的显示器，最多等待 ${DISPLAY_TIMEOUT} 秒"
+	for ((i = 0; i < DISPLAY_TIMEOUT * 2; i++)); do
+		sleep 0.5
+		if display_connected; then
+			log "显示器已就绪（等了约 $(((i + 1) / 2)) 秒）"
+			sleep 1 # 刚报 connected 时 EDID 可能还没读完，稍等一下
+			return 0
+		fi
+	done
+	log "等待 ${DISPLAY_TIMEOUT} 秒仍没有显示器，照常尝试启动"
+	return 1
+}
+
+stopping=0
+on_signal() {
+	stopping=1
+	systemctl --user stop "$UNIT"
+}
+
+# 在本会话里原地换成 Hyprland（不经过 SDDM，所以不用密码）
+fallback_to_desktop() {
+	local hypr
+	hypr=$(command -v start-hyprland || command -v Hyprland || true)
+	if [[ -z "$hypr" ]]; then
+		log "Gaming Mode 起不来，也找不到 Hyprland，只能退回登录界面"
+		exit 1
+	fi
+	log "Gaming Mode 连续 ${MAX_SHORT_FAILURES} 次启动失败，改为进入 Hyprland 桌面（$hypr）"
+	systemctl --user unset-environment XDG_DESKTOP_PORTAL_DIR
+	systemctl --user reset-failed "$UNIT" 2>/dev/null || true
+	export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Hyprland XDG_SESSION_DESKTOP=Hyprland DESKTOP_SESSION=hyprland
+	trap - HUP INT TERM
+	exec "$hypr"
+}
+
+# Window managers sets this to wayland but apps using Gamescope must use x11
+export XDG_SESSION_TYPE=x11
+
+# Update the enviroment with DESKTOP_SESSION and all XDG variables
+dbus-update-activation-environment --systemd DESKTOP_SESSION `env | grep ^XDG_ | cut -d = -f 1`
+
+# This makes it so that xdg-desktop-portal doesn't find any portal implementations and doesn't start them and makes
+# them crash/exit because the dbus env has no DISPLAY. In turn this causes dbus calls to the portal which don't rely
+# on implementations to hang (such as SDL talking to the real time portal)
+systemctl --user set-environment XDG_DESKTOP_PORTAL_DIR=""
+
+# Remove these as they prevent gamescope-session-plus from starting correctly.
+# The systemd --user manager outlives desktop sessions, so Hyprland's imported
+# WAYLAND_DISPLAY lingers here; gamescope would then try to nest inside a dead
+# compositor ("Failed to connect to wayland socket") instead of taking the DRM.
+systemctl --user unset-environment DISPLAY XAUTHORITY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+
+# If this shell script is killed then stop gamescope-session-plus
+trap on_signal HUP INT TERM
+
+# 上游脚本自己的「短会话计数」：累计 5 次就什么也不做直接退出，会和这里的重试打架，每次都清掉
+short_tracker="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/chimeraos-short-session-tracker"
+
+short_failures=0
+while :; do
+	wait_for_display
+	rm -f "$short_tracker"
+	systemctl --user reset-failed "$UNIT" 2>/dev/null || true
+
+	started=$SECONDS
+	# Start gamescope-session-plus and wait
+	systemctl --user --wait start "$UNIT" &
+	wait $!
+	# trap 打断 wait 后，等 systemctl 真正返回
+	wait $! 2>/dev/null
+	elapsed=$((SECONDS - started))
+
+	((stopping)) && break
+	result=$(systemctl --user show -P Result "$UNIT" 2>/dev/null)
+	if [[ "$result" == success || -z "$result" ]]; then
+		break # 正常退出：回登录界面（和以前一样）
+	fi
+
+	if ((elapsed < SHORT_SESSION)); then
+		((short_failures++))
+	else
+		short_failures=1 # 玩了一阵子才崩：重新计数，照样重试
+	fi
+	log "Gaming Mode 异常退出（${result}，运行 ${elapsed} 秒），第 ${short_failures}/${MAX_SHORT_FAILURES} 次"
+	((short_failures >= MAX_SHORT_FAILURES)) && fallback_to_desktop
+	sleep 2
+done
+
+# Unset XDG_DESKTOP_PORTAL_DIR environment to allow desktop portals to work
+# again.
+systemctl --user unset-environment XDG_DESKTOP_PORTAL_DIR

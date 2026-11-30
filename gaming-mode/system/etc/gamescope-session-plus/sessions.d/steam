@@ -1,0 +1,3 @@
+# Ubuntu 专用补丁（本仓库加的，不是上游文件）
+# Ubuntu 把 gamescope 装在 /usr/games，上游脚本默认找 /usr/bin/gamescope
+GAMESCOPE_BIN=/usr/games/gamescope

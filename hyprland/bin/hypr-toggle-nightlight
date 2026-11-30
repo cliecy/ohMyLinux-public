@@ -1,0 +1,14 @@
+#!/bin/sh
+if ! command -v hyprsunset >/dev/null; then
+  if [ -e /etc/NIXOS ]; then
+    notify-send "hyprsunset not installed" "见 nixos/modules/desktop.nix"
+  else
+    notify-send "hyprsunset not installed" "sudo apt install hyprsunset"
+  fi
+  exit 1
+fi
+if pidof hyprsunset >/dev/null; then
+  pkill hyprsunset; notify-send "Night light: off"
+else
+  nohup hyprsunset -t 4000 >/dev/null 2>&1 & notify-send "Night light: 4000K"
+fi

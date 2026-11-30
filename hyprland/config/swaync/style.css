@@ -1,0 +1,37 @@
+/* 沿用 swaync 自带样式，只换成 Tokyo Night 配色（和 waybar、显示器面板一致） */
+@import url("file:///etc/xdg/swaync/style.css");
+
+:root {
+  --cc-bg: rgba(26, 27, 38, 0.96);
+  --noti-border-color: #3b4261;
+  --noti-bg: 36, 40, 59;
+  --noti-bg-alpha: 0.97;
+  --noti-bg-darker: #1f2335;
+  --noti-bg-hover: #2f3549;
+  --noti-bg-focus: rgba(59, 66, 97, 0.6);
+  --noti-close-bg: #3b4261;
+  --noti-close-bg-hover: #565f89;
+  --text-color: #c0caf5;
+  --text-color-disabled: #737aa2;
+  --bg-selected: #7aa2f7;
+  --border-radius: 12px;
+  --font-size-body: 13px;
+  --font-size-summary: 14px;
+}
+
+* {
+  font-family: "Noto Sans CJK SC", "JetBrains Mono", "Font Awesome 6 Free Solid", "Font Awesome 7 Free Solid";
+}
+
+.control-center {
+  border: 1px solid #3b4261;
+  border-radius: 14px;
+}
+
+.widget-title > label { font-size: 15px; font-weight: bold; }
+.widget-title > button { font-size: 12px; }
+.widget-dnd > label { font-size: 13px; }
+.widget-dnd > switch:checked { background: #7aa2f7; }
+
+.critical .notification,
+.notification.critical { border: 1px solid #f7768e; }

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# 选择声音输出（点顶栏音量图标）。
+# 同时覆盖：显卡各路 HDMI/DP（标明左屏/右屏）、主板模拟口、USB 声卡/DAC 以及蓝牙耳机（A2DP/HFP）。
+# 用法: hypr-audio-output [关键字|--list]   不带参数弹菜单；带参数直接切，如「左屏」「右屏」「HDMI」
+set -uo pipefail
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
+
+cards=$(pactl -f json list cards 2>/dev/null)
+mons=$(hyprctl -j monitors all 2>/dev/null || echo '[]')
+
+# 每一行：卡名<TAB>配置名<TAB>显示文字
+entries=$(jq -r '
+  .[] | .name as $card
+  | (.properties["alsa.card"] // "") as $num
+  | (.properties["device.description"] // .properties["device.alias"] // $card) as $desc
+  | .active_profile as $active
+  | .profiles | to_entries[]
+  | select(.value.available and (.value.sinks > 0) and (.key != "off"))
+  # 同一输出若有 output+input 组合配置与纯 output 配置，显卡 HDMI 只留纯 output；
+  # pro-audio 仅对专业 USB 声卡保留（PCI 显卡与主板声卡的 pro-audio 永远标为 available，会产生假「主板音频」重复项）
+  | select(
+      ($card | startswith("bluez_card."))
+      or (.key | test("^output:(hdmi|analog|iec958)-stereo(-extra[0-9]+)?(\\+input:.*)?$"))
+      or (($card | startswith("alsa_card.usb-")) and (.key == "pro-audio"))
+    )
+  | "\($card)\t\(.key)\t\($num)\t\($desc)\t\(.value.description // .key)\t\(if .key == $active then "1" else "0" end)"
+' <<<"$cards" | awk -F'\t' '
+  # 对同一张声卡的同一个输出口，如果既有纯 output:xxx 又有 output:xxx+input:yyy，优先保留带麦克风输入的那条（避免重复行）
+  {
+    base = $2; sub(/\+input:.*/, "", base)
+    key = $1 SUBSEP base
+    has_in = ($2 ~ /\+input:/)
+    if (!(key in best) || (has_in && !best_in[key]) || ($6 == "1")) {
+      if (!(key in order_idx)) { order[++cnt] = key; order_idx[key] = cnt }
+      best[key] = $0; best_in[key] = has_in
+    }
+  }
+  END { for (i = 1; i <= cnt; i++) print best[order[i]] }
+' | while IFS=$'\t' read -r card prof num desc _pdesc active; do
+  if [[ $prof =~ ^output:hdmi-stereo(-extra([0-9]+))? ]]; then
+    n="${BASH_REMATCH[2]:-0}"
+    eld="/proc/asound/card$num/eld#0.$n"
+    type=$(awk '/^connection_type/{print $2}' "$eld" 2>/dev/null)
+    name=$(sed -n 's/^monitor_name\s*//p' "$eld" 2>/dev/null)
+    case $type in HDMI) prefix=HDMI ;; DisplayPort) prefix=DP ;; *) prefix= ;; esac
+    side=
+    if [[ -n $prefix ]]; then
+      mon=$(jq -r --arg p "$prefix" '[.[] | select(.name | startswith($p))] | if length == 1 then .[0] else empty end | "\(.name) \(.disabled) \(.x)"' <<<"$mons")
+      if [[ -n $mon ]]; then
+        read -r mname mdis _mx <<<"$mon"
+        if [[ $mdis == true ]]; then side="（屏幕已关）"
+        else
+          left=$(jq -r '[.[] | select(.disabled | not)] | if length > 1 then (min_by(.x).name) else "" end' <<<"$mons")
+          [[ -n $left ]] && { [[ $left == "$mname" ]] && side=左屏 || side=右屏; }
+        fi
+      fi
+    fi
+    label="${side:+$side }${name:-显示器} (${prefix:-HDMI/DP})"
+  elif [[ $card == bluez_card.* ]]; then
+    mode=""
+    [[ $prof == *headset* || $prof == *handsfree* ]] && mode=" · 通话"
+    label="蓝牙 · ${desc}${mode}"
+  elif [[ $card == *usb* ]]; then
+    label="USB · ${desc}"
+  elif [[ $prof == output:iec958-* ]]; then
+    label="主板数字音频（S/PDIF）"
+  else
+    label="主板音频（耳机 / 音箱）"
+  fi
+  [[ $active == 1 ]] && label="● $label" || label="   $label"
+  printf '%s\t%s\t%s\n' "$card" "$prof" "$label"
+done | awk -F'\t' -v OFS='\t' '
+  # 菜单和控制中心都靠显示文字回查条目：同名的（两台同型号显示器、两个相同的 DAC）加序号区分，
+  # 否则永远只能选中第一条
+  { k = $3; sub(/^(● |   )/, "", k); n[k]++; if (n[k] > 1) $3 = $3 " #" n[k]; print }
+')
+
+# --list：只输出菜单文字（当前那路前面带 ●），给控制中心面板用
+if [[ ${1:-} == --list ]]; then cut -f3 <<<"$entries"; exit; fi
+
+if [[ -n ${1:-} ]]; then
+  choice=$(cut -f3 <<<"$entries" | grep -F -- "$1" | head -1)
+  [[ -n $choice ]] || { notify-send "声音输出" "没有找到「$1」"; exit 1; }
+else
+  choice=$( { cut -f3 <<<"$entries"; echo "   高级设置 (pavucontrol)"; } |
+    fuzzel --dmenu -p '输出 ' --width 40 --lines 8 ) || exit 0
+fi
+[[ $choice == *pavucontrol* ]] && exec pavucontrol
+
+line=$(awk -F'\t' -v c="$choice" '$3 == c' <<<"$entries" | head -1)
+[[ -n $line ]] || exit 0
+IFS=$'\t' read -r card prof label <<<"$line"
+pactl set-card-profile "$card" "$prof"
+sleep 0.5
+dev=${card#alsa_card.}
+dev=${dev#bluez_card.}
+sink=$(pactl list short sinks | awk -v d="$dev" 'index($2, d) {print $2; exit}')
+[[ -n $sink ]] && pactl set-default-sink "$sink"
+for i in $(pactl list short sink-inputs | cut -f1); do pactl move-sink-input "$i" "$sink" 2>/dev/null; done
+notify-send -t 2000 "声音输出" "${label#*[● ] }"

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Super+Tab / Super+Shift+Tab / Super+滚轮：只在当前屏（焦点所在）有窗口的工作区之间轮流切换，
+# 跳过空的，不跨屏。去另一块屏用 Super+数字，或把鼠标移过去。
+# 用法: hypr-workspace-cycle next|prev
+dir=${1:-next}
+target=$({ hyprctl workspaces -j; hyprctl monitors -j; } | jq -sr --arg dir "$dir" '
+  (.[1][] | select(.focused)) as $m |
+  ([.[0][] | select(.monitor == $m.name and .id > 0 and .windows > 0) | .id] + [$m.activeWorkspace.id])
+  | unique as $ids
+  | ($ids | index($m.activeWorkspace.id)) as $i
+  | $ids[($i + (if $dir == "prev" then -1 else 1 end)) % ($ids | length)]')
+[ -n "$target" ] && hyprctl dispatch "hl.dsp.focus({ workspace = $target })" >/dev/null

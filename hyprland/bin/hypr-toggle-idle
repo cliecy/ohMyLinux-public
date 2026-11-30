@@ -1,0 +1,48 @@
+#!/bin/sh
+# 保持唤醒开关（Super+Ctrl+I、顶栏咖啡杯）。
+# hypridle 一直运行，保持唤醒时用 systemd-inhibit 挡住空闲触发的锁屏、熄屏和睡眠；
+# 手动睡眠（电源菜单、合盖）前照样由 hypridle 的 before_sleep_cmd 锁屏。
+# --status 给 waybar 的 custom/idle 模块输出 JSON。
+rtdir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+pidfile="$rtdir/hypr-stay-awake.pid"
+lockfile="$rtdir/hypr-stay-awake.lock"
+
+awake() {
+  [ -f "$pidfile" ] || return 1
+  pid="$(cat "$pidfile" 2>/dev/null)"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  [ -r "/proc/$pid/cmdline" ] && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'systemd-inhibit.*--what=idle'
+}
+
+if [ "${1:-}" = --status ]; then
+  if ! pidof hypridle >/dev/null; then
+    echo '{"text":"","class":"awake","tooltip":"hypridle 没在运行：不会自动锁屏 (Super+Ctrl+I 恢复)"}'
+  elif awake; then
+    echo '{"text":"","class":"awake","tooltip":"保持唤醒：开 (Super+Ctrl+I)"}'
+  else
+    echo '{"text":"","class":"normal","tooltip":"保持唤醒：关，10 分钟锁屏 (Super+Ctrl+I)"}'
+  fi
+  exit
+fi
+
+exec 9>"$lockfile"
+flock -n 9 || exit 0
+
+# hypridle 不在（崩溃或被旧版开关停掉）就先拉起来
+# 9>&-：别让常驻的 hypridle 继承锁，否则之后每次按键都在上面的 flock 处静默退出
+pidof hypridle >/dev/null || setsid -f hypridle >/dev/null 2>&1 9>&-
+
+if awake; then
+  kill "$(cat "$pidfile")" 2>/dev/null || true
+  rm -f "$pidfile"
+  # 兜底清理同用户名下可能残留的旧抑制器
+  pkill -u "$(id -u)" -f 'systemd-inhibit --what=idle --who=保持唤醒' 2>/dev/null || true
+  notify-send "保持唤醒：关" "10 分钟锁屏，11 分钟熄屏，2 小时睡眠"
+else
+  systemd-inhibit --what=idle --who="保持唤醒" --why="Super+Ctrl+I" sleep infinity >/dev/null 2>&1 9>&- &
+  echo "$!" > "$pidfile"
+  notify-send "保持唤醒：开" "不会自动锁屏、熄屏或睡眠"
+fi
+sleep 0.2 9>&-
+pkill -RTMIN+9 waybar 2>/dev/null || true

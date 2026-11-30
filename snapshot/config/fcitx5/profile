@@ -1,0 +1,19 @@
+[Groups/0]
+Name=默认
+Default Layout=us
+DefaultIM=wetypex
+
+[Groups/0/Items/0]
+Name=keyboard-us
+
+[Groups/0/Items/1]
+Name=wetypex
+
+[Groups/0/Items/2]
+Name=rime
+
+[Groups/0/Items/3]
+Name=mozc
+
+[GroupOrder]
+0=默认

@@ -1,0 +1,27 @@
+#!/bin/sh
+# Super+数字：不管那个工作区现在在哪块屏，都在当前屏（焦点所在）显示它，焦点不离开这块屏。
+#   - 它藏在另一块屏后面（有窗口但没显示）：连同窗口搬过来；
+#   - 它正显示在另一块屏上：两块屏对调，那块屏换成你刚才这块屏上的工作区；
+#   - 不存在：在当前屏新建。
+# Super+Ctrl+数字（--jump）：不搬工作区，焦点和鼠标跳到它所在的屏；不存在就在当前屏新建。
+# 用法: hypr-workspace-go [--jump] <编号>
+jump=
+[ "$1" = --jump ] && { jump=1; shift; }
+n=$1
+[ -n "$n" ] || { echo "用法: $(basename "$0") [--jump] <编号>" >&2; exit 2; }
+if [ -n "$jump" ]; then
+  hyprctl dispatch "hl.dsp.focus({ workspace = $n })" >/dev/null
+  exit
+fi
+# 输出「当前屏 显示着它的另一块屏」，后者为空表示它没显示在别的屏上
+res=$(hyprctl monitors -j | jq -r --argjson n "$n" '
+  (.[] | select(.focused) | .name) as $cur |
+  [$cur, (.[] | select(.activeWorkspace.id == $n and .name != $cur and (.disabled | not)) | .name)] | join(" ")')
+# shellcheck disable=SC2086
+set -- $res
+cur=$1 other=$2
+if [ -n "$other" ]; then
+  hyprctl --batch "dispatch hl.dsp.workspace.swap_monitors({ monitor1 = \"$cur\", monitor2 = \"$other\" }); dispatch hl.dsp.focus({ workspace = $n })" >/dev/null
+else
+  hyprctl dispatch "hl.dsp.focus({ workspace = $n, on_current_monitor = true })" >/dev/null
+fi

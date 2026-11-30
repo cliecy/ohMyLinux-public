@@ -1,0 +1,18 @@
+#!/bin/sh
+# Gaming Mode（gamescope）退出时会把显示器留在 HDR 信号上，Hyprland 接手后不会主动清掉，
+# 显示器就一直停在 HDR、画面发灰。Gaming Mode 启动时会留下标记文件，
+# Hyprland 登录后看到标记，就把每台亮着的屏临时切到 HDR 再重载配置切回 sRGB，强制清掉残留信号。
+# 平时登录没有标记，什么都不做，不闪屏。
+MARK="${XDG_STATE_HOME:-$HOME/.local/state}/hypr/reset-hdr"
+[ -e "$MARK" ] || exit 0
+rm -f "$MARK"
+
+hyprctl -j monitors | jq -r '.[] | select(.disabled | not)
+  | "hl.monitor({ output = \("desc:\(.description)" | tojson), mode = \("\(.width)x\(.height)@\(.refreshRate)" | tojson),"
+    + " position = \("\(.x)x\(.y)" | tojson), scale = \(.scale | tostring | tojson), transform = \(.transform), cm = \"hdr\" })"' |
+while IFS= read -r rule; do
+  hyprctl eval "$rule" >/dev/null
+done
+sleep 1
+# 重载会按 conf/monitors.lua 恢复原样（sRGB、单屏状态都在配置/状态文件里，不会丢）
+hyprctl reload >/dev/null
