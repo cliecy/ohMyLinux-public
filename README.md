@@ -52,6 +52,7 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 | 提交前自检 | `./check.sh`（`--install-hook` 装成 pre-commit 钩子） |
 | 升级已装的自更新 CLI | `user-apps-up` |
 | （NixOS）应用系统配置 / 切换显卡档位 | `ohmylinux-rebuild`、`ohmylinux-gpu status` |
+| （NixOS）只求值、看构建计划，不切换系统 | `ohmylinux-rebuild dry-build` |
 
 ## 目录
 
@@ -68,6 +69,10 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 ## 想把它变成自己的配置仓库
 
 Fork 一份后照常修改即可。你的选择都在 `ohmylinux.toml` 里（不会提交），备份也写在仓库外，所以仓库里只有你主动改动的东西。推到公开仓库前，照常用 `git diff --cached` 检查一遍。
+
+`./check.sh` 只做静态检查，不验证 NixOS 求值。改动 `nixos/` 后提交前建议求值一遍：在本仓库装好的机器上 `ohmylinux-rebuild dry-build` 即可；在没装过的机器上，flake 需要靠 `--impure` 读本机文件（不带 `--impure` 的纯求值会被 `hardware-auto.nix` 的断言故意拦下，防止悄悄构建出用不到的根分区），这时把 `OHMYLINUX_HOST_NIX`（机器档案 attrset）、`OHMYLINUX_HW_NIX`（hardware-configuration.nix）、`OHMYLINUX_CONFIG`（toml）指向合成文件再运行
+`nix eval --impure --raw .#nixosConfigurations.default.config.system.build.toplevel.drvPath`，
+例如把 `ohmylinux.example.toml` 所有功能打开、显卡档位分别按 `hybrid` 和 `nvidia` 各试一次。
 
 ## 许可
 
