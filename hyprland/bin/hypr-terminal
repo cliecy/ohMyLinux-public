@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# 用 ohmylinux.toml 里选的默认终端打开（waybar 等非 Lua 场景用）；参数原样传给终端，如 hypr-terminal -e btop
+choice="$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/hypr/terminal" 2>/dev/null || true)"
+for t in $choice alacritty ghostty kitty foot konsole xterm; do
+  command -v "$t" >/dev/null 2>&1 && exec "$t" "$@"
+done
+notify-send "找不到终端" "在 ohmylinux.toml 的 desktop.terminal 里填一个已安装的终端" 2>/dev/null
+exit 1

@@ -1,5 +1,5 @@
 {
-  description = "ohMyLinux (NixOS branch) — Hyprland + KDE Plasma + Steam Gaming Mode (auto hardware & multi-GPU)";
+  description = "ohMyLinux — Hyprland + KDE Plasma desktop for NixOS (auto hardware & multi-GPU, configured by ohmylinux.toml)";
 
   inputs = {
     # 锚定稳定发行版（类似跟着一个 Ubuntu 版本走），不追 nixos-unstable。
@@ -10,13 +10,13 @@
     #   <输出路径>/bin/Hyprland --verify-config -c ~/.config/hypr/hyprland.lua
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
-    # Chaotic-Nyx：只用它的 proton-cachyos（内核一律用 nixpkgs 自带的，不用 CachyOS 内核）
+    # Chaotic-Nyx：只在 features.gaming = true 时用它的 proton-cachyos（内核一律用 nixpkgs 自带的）
     chaotic.url = "github:chaotic-cx/nyx/nyxpkgs-unstable";
 
-    # 声明式管理 Flatpak 应用
+    # 声明式管理 Flatpak 应用（ohmylinux.toml 的 packages.flatpak）
     nix-flatpak.url = "github:gmodena/nix-flatpak/?ref=v0.7.0";
 
-    # 微信输入法 Fcitx5 适配层（WeTypeX）：跟随系统 nixpkgs 以匹配 Fcitx5 插件 ABI；
+    # 微信输入法 Fcitx5 适配层（WeTypeX，input.wetype = true 时才装）：跟随系统 nixpkgs 以匹配 Fcitx5 插件 ABI；
     # 原版运行时首次使用前由 fcitx5-wetypex-setup 下载到用户目录
     wetypex = {
       url = "github:panxuc/fcitx5-wetypex";
@@ -34,7 +34,14 @@
     }@inputs:
     let
       system = "x86_64-linux";
-      baseProfile = import ./nixos/profile.nix;
+      # host.nix 缺失时的回退值（纯评估 / CI 用，不代表任何真实机器）
+      baseProfile = {
+        username = "user";
+        hostName = "workstation";
+        cpuVendor = "intel";
+        gpu = "amd"; # "amd" | "nvidia" | "intel" | "hybrid"
+        linger = false;
+      };
 
       # --impure 模式下自动读取本机的 /etc/ohmylinux/host.nix 与 /etc/nixos/hardware-configuration.nix；
       # 纯评估模式（如 nix flake show）下自动回退为安全占位，不报错。
@@ -70,16 +77,25 @@
             }
           );
 
+      # 用户配置 ohmylinux.toml（不进 Git，所以用 --impure 按绝对路径读）：缺省键取仓库里 ohmylinux.example.toml 的默认值
+      envConfig = builtins.getEnv "OHMYLINUX_CONFIG";
+      configStr =
+        if envConfig != "" then envConfig else toString (mergedBase.configPath or "/etc/ohmylinux/ohmylinux.toml");
+      userConfig =
+        if isImpure && builtins.pathExists configStr then
+          builtins.fromTOML (builtins.readFile (/. + configStr))
+        else
+          { };
+      settings = nixpkgs.lib.recursiveUpdate (builtins.fromTOML (builtins.readFile ./ohmylinux.example.toml)) userConfig;
+
+      # 进一步的 NixOS 定制：/etc/ohmylinux/local.nix 是普通 NixOS 模块，存在就导入（不进 Git）
+      localModule =
+        if isImpure && builtins.pathExists /etc/ohmylinux/local.nix then [ /etc/ohmylinux/local.nix ] else [ ];
+
       pkgs = import nixpkgs {
         inherit system;
         config.allowUnfree = true;
       };
-
-      aiClients = import ./nixos/pkgs/ai-desktop.nix { inherit pkgs; };
-      nipaplay = pkgs.callPackage ./nixos/pkgs/nipaplay.nix { };
-      douyin = pkgs.callPackage ./nixos/pkgs/douyin { };
-      qq = import ./nixos/pkgs/qq.nix { inherit pkgs; };
-      desktopTools = import ./nixos/pkgs/desktop-tools.nix { inherit pkgs; };
 
       mkSystem =
         {
@@ -97,11 +113,7 @@
           specialArgs = {
             inherit
               inputs
-              aiClients
-              nipaplay
-              douyin
-              qq
-              desktopTools
+              settings
               hwModule
               hasRealHwConfig
               ;
@@ -120,19 +132,14 @@
             ./nixos/modules/gaming-and-sessions.nix
             ./nixos/modules/peripherals.nix
             ./nixos/modules/apps.nix
-          ];
+          ]
+          ++ localModule;
         };
     in
     {
       nixosConfigurations = {
         # 通用默认入口：任何电脑跑 `./bootstrap.sh` 或 `ohmylinux-rebuild` 均直接构建此 target
         default = mkSystem { };
-      };
-
-      packages.${system} = {
-        inherit (aiClients) chatgpt claude-desktop;
-        inherit nipaplay qq;
-        inherit (desktopTools) wechat qoder kazumi flutter dart;
       };
 
       devShells.${system} = {
@@ -144,32 +151,6 @@
             shellcheck
             python3
           ];
-        };
-
-        # 供 ./arknights/build-maacore-gpu.sh 编译带 WebGPU (Vulkan) 后端的 MaaCore 使用
-        maacore = pkgs.mkShell {
-          packages = with pkgs; [
-            cmake
-            ninja
-            pkg-config
-            python3
-            git
-            gh
-            vulkan-headers
-            vulkan-loader
-          ];
-          shellHook = ''
-            export LD_LIBRARY_PATH="${
-              nixpkgs.lib.makeLibraryPath (
-                with pkgs;
-                [
-                  stdenv.cc.cc
-                  zlib
-                  vulkan-loader
-                ]
-              )
-            }''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          '';
         };
       };
 

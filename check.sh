@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 提交前自检：shell 静态检查、Python 语法、Nix 语法、断链与大文件、隐私/密钥扫描。
-# 不改动任何文件；Kubuntu (main) 与 NixOS (nixos) 通用。
+# 不改动任何文件；Kubuntu 与 NixOS 通用。
 #   ./check.sh                 检查全部已跟踪文件
 #   ./check.sh --staged        只检查暂存区（pre-commit 钩子用）
 #   ./check.sh --install-hook  安装 .git/hooks/pre-commit（幂等）
@@ -96,7 +96,6 @@ for f in "${FILES[@]}"; do
     LINKS+=("$f"); continue
   fi
   [[ -f "$SRC/$f" ]] || continue
-  [[ "$f" == snapshot/* ]] && continue
   case "$f" in
     *.nix) NIX+=("$f"); continue ;;
     *.py)  PY+=("$f");  continue ;;
@@ -165,8 +164,6 @@ fi
 echo "[4/5] 断链与大文件"
 fs_bad=0
 for l in "${LINKS[@]}"; do
-  # snapshot/ 原样记录了原工作站的系统软链接（指向 /etc 等绝对路径），换台机器必然解析不到，不算断链
-  [[ "$l" == snapshot/* && "$(readlink "$REPO/$l" 2>/dev/null)" == /* ]] && continue
   if [[ ! -e "$REPO/$l" ]]; then
     echo "    断链：$l -> $(readlink "$REPO/$l" 2>/dev/null || echo '?')"
     fs_bad=1

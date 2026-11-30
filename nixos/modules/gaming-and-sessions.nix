@@ -1,6 +1,6 @@
-# Steam Gaming Mode（gamescope-session-plus）与一键会话切换（session-switch）的 NixOS 模块。
-# 直接复用本仓库的 gaming-mode/ 与 session-switch/，完整保留：
-#   - DP-3 / Hyprland 单屏模式（hypr-monitor-solo）输出联动
+# 一键会话切换（session-switch，总是安装）与 Steam Gaming Mode（features.gaming = true 时安装）的 NixOS 模块。
+# 直接复用本仓库的 gaming-mode/ 与 session-switch/：
+#   - Hyprland 单屏模式（hypr-monitor-solo）输出联动
 #   - 清理 systemd --user 残留的 WAYLAND_DISPLAY
 #   - 留标记由 hypr-reset-hdr 清除 gamescope 退出后的残留 HDR 信号
 #   - Super+Ctrl+Alt+Shift+K/G/H 一键切 KDE / Gaming Mode / 干净重启 Hyprland
@@ -11,12 +11,14 @@
   pkgs,
   username,
   profile,
+  settings,
   ...
 }:
 let
-  # 纯 NVIDIA 独显直连的机器上 gamescope 会话不正常，默认不装 Steam Gaming Mode（桌面版 Steam 照常可用）。
-  # 核显+独显笔记本（hybrid）由核显出画面，不受影响。要强制开/关，在 /etc/ohmylinux/host.nix 里写 enableGamingMode = true/false;
-  enableGamingMode = profile.enableGamingMode or ((profile.gpu or "amd") != "nvidia");
+  # features.gaming：装 Steam；纯 NVIDIA 独显直连的机器上 gamescope 会话不正常，只装桌面版 Steam、不注册 Gaming Mode 会话。
+  # 核显+独显笔记本（hybrid）由核显出画面，不受影响。
+  enableSteam = settings.features.gaming;
+  enableGamingMode = enableSteam && (profile.gpu or "amd") != "nvidia";
 
   sessionDesktopDir = "${config.services.displayManager.sessionData.desktops}/share/wayland-sessions";
 
@@ -162,9 +164,9 @@ in
   ];
 
   programs.gamescope.enable = enableGamingMode;
-  programs.gamemode.enable = true;
+  programs.gamemode.enable = enableSteam;
 
-  programs.steam = {
+  programs.steam = lib.mkIf enableSteam {
     enable = true;
     # 把静态中文字体、mangoapp、steamos-session-select / steamos-update 一并放进 Steam FHS 环境
     package = pkgs.steam.override {
@@ -188,6 +190,8 @@ in
 
   environment.systemPackages = [
     sessionSwitchPkg
+  ]
+  ++ lib.optionals enableSteam [
     pkgs.mangohud # 提供 mangoapp 与 mangohud
     pkgs.protontricks
   ]

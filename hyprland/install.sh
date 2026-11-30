@@ -32,7 +32,7 @@ if [[ -e /etc/NIXOS ]]; then
     [hypridle]=hypridle [hyprlock]=hyprlock [hyprsunset]=hyprsunset [hyprpicker]=hyprpicker
     [grim]=grim [slurp]=slurp [wl-copy]=wl-clipboard [cliphist]=cliphist [jq]=jq
     [swayosd-server]=swayosd [swaybg]=swaybg [swappy]=swappy
-    [alacritty]=alacritty [fcitx5]=fcitx5 [fcitx5-remote]=fcitx5 [socat]=socat
+    [fcitx5]=fcitx5 [fcitx5-remote]=fcitx5 [socat]=socat
     [wpctl]=wireplumber [pactl]=pulseaudio
     [notify-send]=libnotify [xdpyinfo]=xdpyinfo [flock]=util-linux [ddcutil]=ddcutil [dconf]=dconf
   )
@@ -42,7 +42,7 @@ else
     [hypridle]=hypridle [hyprlock]=hyprlock [hyprsunset]=hyprsunset [hyprpicker]=hyprpicker
     [grim]=grim [slurp]=slurp [wl-copy]=wl-clipboard [cliphist]=cliphist [jq]=jq
     [swayosd-server]=swayosd [swaybg]=swaybg [swappy]=swappy
-    [alacritty]=alacritty [fcitx5]=fcitx5 [fcitx5-remote]=fcitx5 [socat]=socat
+    [fcitx5]=fcitx5 [fcitx5-remote]=fcitx5 [socat]=socat
     [wpctl]=wireplumber [pactl]=pulseaudio-utils
     [notify-send]=libnotify-bin [xdpyinfo]=x11-utils [flock]=util-linux [ddcutil]=ddcutil [dconf]=dconf-cli
   )

@@ -31,7 +31,7 @@ case "${1:-}" in
     found=0
     for d in "${SESSION_DIRS[@]}"; do [[ -f "$d/$SESSION" ]] && found=1; done
     if (( !found )); then
-      echo "找不到 $SESSION：先装好 Gaming Mode（./bootstrap.sh --with-gaming 或 gaming-mode/install.sh）" >&2
+      echo "找不到 $SESSION：先装好 Gaming Mode（ohmylinux.toml 里设 features.gaming = true 后重跑 ./bootstrap.sh）" >&2
       exit 1
     fi
     command -v ohmylinux-session-switch >/dev/null 2>&1 || [[ -x /usr/local/sbin/ohmylinux-session-switch ]] ||

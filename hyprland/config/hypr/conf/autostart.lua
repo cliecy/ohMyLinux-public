@@ -14,7 +14,7 @@ end
 
 local START = {
   -- Push session env to systemd/D-Bus first, so D-Bus-activated services
-  -- (notifications, secrets, portals) and systemd --user units (e.g. maa-task / nix-ld binaries) get full session env.
+  -- (notifications, secrets, portals) and systemd --user units (e.g. nix-ld binaries) get full session env.
   "dbus-update-activation-environment --systemd PATH NIX_LD NIX_LD_LIBRARY_PATH WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP KDE_SESSION_VERSION XDG_MENU_PREFIX DCONF_PROFILE SSH_AUTH_SOCK HYPRLAND_INSTANCE_SIGNATURE XMODIFIERS QT_IM_MODULE",
 
   -- KWallet: hand the SDDM login password (pam_kwallet5) to kwalletd so the wallet unlocks itself.

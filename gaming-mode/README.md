@@ -12,7 +12,7 @@
 
 ## 为什么不直接照网上的教程装
 
-常见教程是「`cp -r usr/* /usr/`，再写一行 `CLIENTCMD=...`」，在这台 Ubuntu 26.10 上会失败：
+常见教程是「`cp -r usr/* /usr/`，再写一行 `CLIENTCMD=...`」，在 Ubuntu 26.10 上会失败：
 
 1. **`/usr/bin/gamescope-session-plus` 开头是 `#!/bin/sh`，但里面用了 `declare`。** Ubuntu 的
    `/bin/sh` 是 dash，不认识 `declare`，会话名变量变成空的，一登录就退回 SDDM。
@@ -28,17 +28,17 @@
    `WAYLAND_DISPLAY` 一直留在里面，gamescope 读到后会去连一个已经不存在的合成器
    （日志里是 `Failed to connect to wayland socket`），20 秒后判定启动失败。
    `/usr/bin/gamescope-session-plus` 现在启动前会清掉 `WAYLAND_DISPLAY` 等变量。
-6. 等 gamescope 就绪的时间从 5 秒放宽到 20 秒。实测这台机器第一次冷启动超过 10 秒，
-   5 秒会被当成启动失败。
+6. 等 gamescope 就绪的时间从 5 秒放宽到 20 秒。冷启动可能超过 10 秒，5 秒会被当成启动失败。
 
 另外不建议把分辨率写进 `~/.config/environment.d/`：那个目录在**所有**会话里都会生效（包括 Hyprland）。
 本机设置放在 `~/.config/gamescope-session-plus/sessions.d/steam`，只有 Gaming Mode 会读取。
 
 ## 安装
 
+推荐在 `ohmylinux.toml` 里设 `features.gaming = true` 后重跑 `./bootstrap.sh`，Steam 和会话会一起装好。以下是 Kubuntu 上的手动步骤。
+
 1. 确认 Steam 已在桌面里登录过。Ubuntu 的 Steam 数据在 `~/.steam/debian-installation`
-   （不是 `~/.local/share/Steam`）；游戏库在 `~/Data/SteamLibrary`，另有一个 `/data/SteamLibrary`
-   要等 `/data` 挂载后才能用。
+   （不是 `~/.local/share/Steam`）。
 2. 可选，先在桌面里试一下窗口版：
 
    ```bash
@@ -48,7 +48,7 @@
 3. 安装：
 
    ```bash
-   ~/ohMyLinux/gaming-mode/install.sh
+   <仓库路径>/gaming-mode/install.sh
    ```
 
 4. 注销，在 SDDM 左下角的会话列表里选 **Steam Gaming Mode**。
@@ -80,7 +80,7 @@
      gamescope 会报 `cannot find any connected connector` 后段错误崩溃；
   2. gamescope / Steam 异常退出就重试；
   3. 连续 2 次在 60 秒内失败，就在同一个会话里直接换成 Hyprland（不经过登录界面，不用密码）。
-     Hyprland 没有显示器也能起来，接上后自动点亮；SSH 一直可用。
+     Hyprland 没有显示器也能启动，接上后自动点亮。
 
   ```bash
   journalctl -b -t ohmylinux-gaming --no-pager
@@ -91,20 +91,20 @@
 - 卸载：
 
   ```bash
-  ~/ohMyLinux/gaming-mode/install.sh --uninstall
+  <仓库路径>/gaming-mode/install.sh --uninstall
   ```
 
 ## 开机直接进 Gaming Mode
 
 ```bash
-~/ohMyLinux/gaming-mode/boot-default.sh gaming    # 开机自动登录 Gaming Mode
-~/ohMyLinux/gaming-mode/boot-default.sh desktop   # 恢复开机停在登录界面
-~/ohMyLinux/gaming-mode/boot-default.sh status
+<仓库路径>/gaming-mode/boot-default.sh gaming    # 开机自动登录 Gaming Mode
+<仓库路径>/gaming-mode/boot-default.sh desktop   # 恢复开机停在登录界面
+<仓库路径>/gaming-mode/boot-default.sh status
 ```
 
 - 开机不经过登录界面，直接进 Steam 手柄界面（不输密码，KWallet 不会自动解锁）
 - 想用桌面：Steam 菜单 →「切换到桌面」直接进 Hyprland（需要装 `session-switch/`）；下次开机又回到 Gaming Mode
-- 画面卡住、手柄没反应时，从别的电脑 SSH 进来脱离（同一用户，不用 sudo 密码）：
+- 画面卡住、手柄没反应时，可以从别的电脑 SSH 登录后切走（需开启 `features.ssh_server`；同一用户，不用 sudo 密码）：
 
   ```bash
   ohmylinux-session-switch hyprland   # 或 kde

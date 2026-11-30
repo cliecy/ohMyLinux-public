@@ -32,7 +32,7 @@ end
 bind(M("Return"), "Terminal", exec(apps.terminal))
 bind(M("SHIFT + F"), "File manager", exec(apps.fileManager))
 bind(M("SHIFT + B"), "Browser", exec(apps.browser))
-bind(M("SHIFT + ALT + B"), "Browser (private)", exec(apps.browser .. " --incognito"))
+bind(M("SHIFT + ALT + B"), "Browser (private)", exec(apps.browserPrivate))
 bind(M("SHIFT + N"), "Editor", exec(apps.editor))
 bind(M("SHIFT + T"), "Activity (btop)", exec(apps.terminal .. " -e btop"))
 bind(M("SHIFT + G"), "Lazygit", exec(apps.terminal .. " -e lazygit"))

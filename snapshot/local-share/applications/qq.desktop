@@ -1,9 +1,0 @@
-[Desktop Entry]
-Name=QQ
-Exec=/opt/QQ/qq --ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3 %U
-Terminal=false
-Type=Application
-Icon=/usr/share/icons/hicolor/512x512/apps/qq.png
-StartupWMClass=QQ
-Categories=Network;
-Comment=QQ

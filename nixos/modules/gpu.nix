@@ -6,6 +6,7 @@
   lib,
   pkgs,
   profile,
+  settings,
   username,
   ...
 }:
@@ -35,9 +36,12 @@ let
         -- Managed by nixos/modules/gpu.nix (gpu = "${gpu}")
       '';
 
+  # 仓库位置由 bootstrap.sh 写进 host.nix（repoPath），可以克隆在任何目录
+  repoPath = profile.repoPath or "/home/${username}/ohMyLinux";
+
   rebuildCli = pkgs.writeShellScriptBin "ohmylinux-rebuild" ''
     set -euo pipefail
-    REPO="/home/${username}/ohMyLinux"
+    REPO="${repoPath}"
     action="''${1:-switch}"
     shift || true
     exec sudo nixos-rebuild "$action" --impure --flake "$REPO#default" "$@"
@@ -54,9 +58,8 @@ let
 
   gpuSwitchCli = pkgs.writeShellScriptBin "ohmylinux-gpu" ''
     set -euo pipefail
-    REPO="/home/${username}/ohMyLinux"
+    REPO="${repoPath}"
     HOST_FILE="/etc/ohmylinux/host.nix"
-    PROFILE_FILE="$REPO/nixos/profile.nix"
 
     usage() {
       cat <<'EOF'
@@ -84,13 +87,12 @@ let
         target="$1"
         action="boot"
         [[ "''${2:-}" == "--switch" ]] && action="switch"
-        if [[ -f "$HOST_FILE" ]]; then
-          sudo sed -i -E "s/^([[:space:]]*gpu[[:space:]]*=[[:space:]]*\")[^\"]+(\";)/\1$target\2/" "$HOST_FILE"
-          echo "==> 已更新本机 $HOST_FILE: gpu = \"$target\"（Git 工作区保持干净）"
-        elif [[ -f "$PROFILE_FILE" ]]; then
-          sed -i -E "s/^([[:space:]]*gpu[[:space:]]*=[[:space:]]*\")[^\"]+(\";)/\1$target\2/" "$PROFILE_FILE"
-          echo "==> 已更新 $PROFILE_FILE: gpu = \"$target\""
+        if [[ ! -f "$HOST_FILE" ]]; then
+          echo "没有 $HOST_FILE，请先在仓库里运行 ./bootstrap.sh" >&2
+          exit 1
         fi
+        sudo sed -i -E "s/^([[:space:]]*gpu[[:space:]]*=[[:space:]]*\")[^\"]+(\";)/\1$target\2/" "$HOST_FILE"
+        echo "==> 已更新本机 $HOST_FILE: gpu = \"$target\"（Git 工作区保持干净）"
         echo "==> 执行 sudo nixos-rebuild $action --impure --flake $REPO#default"
         sudo nixos-rebuild "$action" --impure --flake "$REPO#default"
         if [[ "$action" == "boot" ]]; then
@@ -138,7 +140,7 @@ in
   ];
 
   # ── 内核与驱动分支 ───────────────────────────────────────
-  # 内核对齐 Ubuntu 26.10 工作站在用的 7.3 系列（nixpkgs 官方构建，有二进制缓存）。
+  # 内核用 7.3 系列（与 Ubuntu 26.10 同代，nixpkgs 官方构建，有二进制缓存）。
   # 不用 linuxPackages（6.18 LTS，太旧），也不要换成 CachyOS 等第三方内核：实际用下来不稳定。
   # 7.3 停止维护后 nixpkgs 会删掉这个属性，届时退到当时的最新稳定内核
   boot.kernelPackages = pkgs.linuxPackages_7_3 or pkgs.linuxPackages_latest;
@@ -181,7 +183,7 @@ in
     package = config.boot.kernelPackages.nvidiaPackages.stable;
   };
 
-  hardware.nvidia-container-toolkit.enable = hasNvidia;
+  hardware.nvidia-container-toolkit.enable = hasNvidia && settings.features.virtualisation;
 
   environment.systemPackages = [
     rebuildCli

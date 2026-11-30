@@ -1,4 +1,4 @@
-# ~/.zshrc（软链接到 ~/ohMyLinux/zsh/zshrc，改这里就是改仓库）
+# ~/.zshrc（软链接到仓库的 zsh/zshrc，改这里就是改仓库）
 
 # p10k 的即时提示：必须放在最前面，任何会读输入的东西都要放到它后面
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
@@ -9,13 +9,10 @@ fi
 typeset -U path PATH
 path=(
   $HOME/.local/bin
-  $HOME/.opencode/bin
   $HOME/.bun/bin
-  $HOME/.pi/agent/bin
   $HOME/.cargo/bin
   $HOME/go/bin
   $path
-  $HOME/.lmstudio/bin
 )
 export PATH
 
@@ -42,7 +39,6 @@ HISTSIZE=100000
 SAVEHIST=100000
 setopt HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE SHARE_HISTORY
 
-# ---- 和 fish 时代保持一致 ----
 # cd 走 zoxide（已装 zoxide 时才绑，避免没装时 cd 失效）；真实路径 zoxide 会自己退回内建 cd
 # Claude Code 的 shell 快照只带走别名和函数、带不走 chpwd 钩子，cd=z 会让每条命令都弹 zoxide 配置警告，所以那里不绑
 (( $+commands[zoxide] )) && [[ -z "${CLAUDECODE:-}" ]] && alias cd=z
@@ -58,12 +54,3 @@ for f in ${${(%):-%x}:A:h:h}/*/zsh/*.zsh(N); do source $f; done
 if [[ -s "$HOME/.bun/_bun" ]]; then
   source "$HOME/.bun/_bun"
 fi
-
-# gtop -> gtop-tui (GTop 的 Linux TUI 版；gsched 包的 gtop 被 alias 接管，gsched 调度器不受影响)
-if (( $+commands[gtop-tui] )); then
-  alias gtop='gtop-tui'
-fi
-
-
-# Added by Antigravity CLI installer
-export PATH="/tmp/ohml-sandbox/home/.local/bin:$PATH"

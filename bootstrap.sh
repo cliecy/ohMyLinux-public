@@ -5,11 +5,6 @@ set -euo pipefail
 cd "$(dirname "$0")"
 REPO="$PWD"
 
-CORE_ONLY=0
-WITH_GAMING=0
-WITH_ARKNIGHTS=0
-WITH_VSCODE_EXT=0
-WITH_RIME_GRAM=0
 DRY_RUN=0
 NIXOS_ROOT=""
 INSTALL_DISK=""
@@ -20,12 +15,9 @@ usage() {
   cat <<'EOF'
 用法：./bootstrap.sh [选项]
 
+装什么由仓库根目录的 ohmylinux.toml 决定（模板见 ohmylinux.example.toml；没有该文件时按模板默认值做最小安装）。
+
 通用选项：
-  --core              仅安装核心桌面（Hyprland+KDE 共存）、终端、字体与输入法，跳过第三方扩展应用
-  --with-gaming       额外安装并配置 Steam Gaming Mode 会话
-  --with-arknights    额外初始化 Waydroid + libhoudini + MAA
-  --with-vscode-ext   批量恢复 snapshot/packages/vscode-extensions.txt 中的 VS Code 插件
-  --with-rime-gram    下载 386MB 万象语言模型 wanxiang-lts-zh-hans.gram
   --dry-run           仅打印将要执行的步骤，不实际修改系统
 
 NixOS 专用选项（已装好 NixOS 直接运行 ./bootstrap.sh 即可，无需任何参数）：
@@ -38,11 +30,6 @@ EOF
 
 while (($#)); do
   case "$1" in
-    --core)            CORE_ONLY=1 ;;
-    --with-gaming)     WITH_GAMING=1 ;;
-    --with-arknights)  WITH_ARKNIGHTS=1 ;;
-    --with-vscode-ext) WITH_VSCODE_EXT=1 ;;
-    --with-rime-gram)  WITH_RIME_GRAM=1 ;;
     --dry-run)         DRY_RUN=1 ;;
     --root)            NIXOS_ROOT="${2:?缺少路径}"; shift ;;
     --install-disk)    INSTALL_DISK="${2:?缺少磁盘设备}"; shift ;;
@@ -53,6 +40,17 @@ while (($#)); do
   esac
   shift
 done
+
+# shellcheck source=scripts/config.sh
+source "$REPO/scripts/config.sh"
+if cfg_has_user_file; then
+  echo "==> 使用配置文件 $OHMYLINUX_CONFIG"
+else
+  echo "==> 没有找到 $OHMYLINUX_CONFIG，按 ohmylinux.example.toml 的默认值做最小安装"
+  echo "    （要自定义：cp ohmylinux.example.toml ohmylinux.toml 后修改，或让 AI Agent 按 AGENTS.md 引导你生成）"
+fi
+WITH_GAMING=0
+cfg_true features.gaming && WITH_GAMING=1
 
 run_cmd() {
   if (( DRY_RUN )); then
@@ -138,7 +136,7 @@ bootstrap_nixos() {
   target_host="$(cat /etc/hostname 2>/dev/null || hostname)"
   [[ -z "$target_host" || "$target_host" == "nixos" || "$target_host" == "localhost" ]] && target_host="nixos"
 
-  local cpu_vendor gpu_mode extra_apps=true linger=false
+  local cpu_vendor gpu_mode linger=false
   # 首次构建时目标机的 nix.conf 里还没有 Chaotic-Nyx 的二进制缓存（它由本配置写入，切换之后才生效），
   # 不显式带上的话 Chaotic-Nyx 提供的 proton-cachyos 在新电脑上取不到预编译产物
   local nyx_cache=(
@@ -147,21 +145,15 @@ bootstrap_nixos() {
   )
   cpu_vendor="$(detect_cpu_vendor)"
   gpu_mode="$(detect_gpu_mode)"
-  (( CORE_ONLY )) && extra_apps=false
 
   # 已装好的系统上重跑：沿用 host.nix 里之前选定的值，只有显式传了参数才改，
-  # 否则不带参数重跑会把 --core / ohmylinux-gpu 选的档位冲掉。
+  # 否则不带参数重跑会把 ohmylinux-gpu 选的档位冲掉。
   if [[ -z "$NIXOS_ROOT$INSTALL_DISK" && -r /etc/ohmylinux/host.nix ]]; then
     local old
     old="$(host_nix_get /etc/ohmylinux/host.nix gpu)"
     if [[ "$old" =~ ^(amd|nvidia|intel|hybrid)$ && "$old" != "$gpu_mode" ]] && (( ! REDETECT_GPU )); then
       echo "==> 沿用 host.nix 已有的 gpu=$old（本次探测为 $gpu_mode；要改用探测结果请加 --redetect-gpu）"
       gpu_mode="$old"
-    fi
-    old="$(host_nix_get /etc/ohmylinux/host.nix enableExtraApps)"
-    if (( ! CORE_ONLY )) && [[ "$old" == "false" ]]; then
-      echo "==> 沿用 host.nix 已有的 enableExtraApps=false（要装回扩展应用请把它改成 true 后重跑）"
-      extra_apps=false
     fi
     old="$(host_nix_get /etc/ohmylinux/host.nix linger)"
     [[ "$old" == "true" ]] && linger=true
@@ -204,6 +196,12 @@ bootstrap_nixos() {
   fi
 
   local host_nix="${etc_prefix}/etc/ohmylinux/host.nix"
+  # 新系统里仓库的位置：Live ISO 安装时拷到目标用户家目录，否则就是当前目录
+  local repo_path="$REPO"
+  [[ -n "$NIXOS_ROOT" ]] && repo_path="/home/$target_user/ohMyLinux"
+  # 用户配置跟着仓库走（ohmylinux.toml 不进 Git，nixos-install 拷贝仓库时一并带过去）
+  local config_path="$OHMYLINUX_CONFIG"
+  [[ -n "$NIXOS_ROOT" ]] && config_path="$repo_path/ohmylinux.toml"
   local hw_path="/etc/nixos/hardware-configuration.nix"
   [[ -n "$NIXOS_ROOT" ]] && hw_path="$NIXOS_ROOT/etc/nixos/hardware-configuration.nix"
 
@@ -219,9 +217,10 @@ bootstrap_nixos() {
   hostName = "$target_host";
   cpuVendor = "$cpu_vendor";
   gpu = "$gpu_mode";
-  enableExtraApps = $extra_apps;
   linger = $linger;
   hardwareConfigPath = "/etc/nixos/hardware-configuration.nix";
+  repoPath = "$repo_path";
+  configPath = "$config_path";
 }
 EOF
   fi
@@ -229,12 +228,16 @@ EOF
   if [[ -n "$NIXOS_ROOT" ]]; then
     local dst_repo="$NIXOS_ROOT/home/$target_user/ohMyLinux"
     echo "==> 同步仓库到目标系统 $dst_repo 并执行 nixos-install"
-    local install_cmd=(sudo env OHMYLINUX_HOST_NIX="$host_nix" OHMYLINUX_HW_NIX="$hw_path"
+    local install_cmd=(sudo env OHMYLINUX_HOST_NIX="$host_nix" OHMYLINUX_HW_NIX="$hw_path" OHMYLINUX_CONFIG="$OHMYLINUX_CONFIG"
       nixos-install --root "$NIXOS_ROOT" --impure "${nyx_cache[@]}" --flake "$dst_repo#default")
     if (( ! DRY_RUN )); then
       sudo mkdir -p "$(dirname "$dst_repo")"
       # 目标已存在时 cp -a 会嵌套成 ohMyLinux/ohMyLinux，只在首次拷贝
       [[ "$REPO" == "$dst_repo" || -e "$dst_repo" ]] || sudo cp -a "$REPO" "$dst_repo"
+      # 配置文件放在仓库外（设了 OHMYLINUX_CONFIG）时也带进新系统
+      if [[ -f "$OHMYLINUX_CONFIG" && "$OHMYLINUX_CONFIG" != "$dst_repo/ohmylinux.toml" ]]; then
+        sudo install -m 644 "$OHMYLINUX_CONFIG" "$dst_repo/ohmylinux.toml"
+      fi
       [[ -f "$dst_repo/flake.lock" ]] || sudo nix --extra-experimental-features "nix-command flakes" flake update --flake "$dst_repo"
       "${install_cmd[@]}"
       sudo nixos-enter --root "$NIXOS_ROOT" -c "chown -R $target_user:users /home/$target_user/ohMyLinux"
@@ -264,38 +267,27 @@ EOF
     . /etc/set-environment
   fi
 
-  if (( WITH_ARKNIGHTS )); then
-    run_cmd ./arknights/install.sh
+  if cfg_true features.mouse_buttons; then
+    run_cmd ./mouse-buttons/install.sh
   fi
 
   echo "==> 部署用户层配置与软链接"
-  run_cmd ./install-user.sh "${user_flags[@]}"
+  run_cmd ./install-user.sh
 
   if [[ ! -s "$HOME/.ssh/authorized_keys" ]]; then
     echo "提示：尚未检测到 ~/.ssh/authorized_keys（sshd 默认禁用密码登录，如需远程 SSH 请先写入公钥）。"
   fi
 }
 
-# 有 N 卡的机器即使传了参数也跳过下面两块。确实要装就设 OHMYLINUX_FORCE_NVIDIA_EXTRAS=1
-#   - Waydroid/MAA：NVIDIA 驱动下没有硬件加速基本没法用，nvidia 与 hybrid 都跳过（与 configuration.nix 的 enableWaydroid 一致）
-#   - Steam Gaming Mode：只有纯 NVIDIA 直连时 gamescope 会话不正常；hybrid 由核显出画面，不受影响
-if [[ "${OHMYLINUX_FORCE_NVIDIA_EXTRAS:-0}" != "1" ]] && (( WITH_GAMING || WITH_ARKNIGHTS )); then
-  gpu_mode_now="$(detect_gpu_mode)"
-  if (( WITH_ARKNIGHTS )) && [[ "$gpu_mode_now" == nvidia || "$gpu_mode_now" == hybrid ]]; then
-    echo "==> 检测到 NVIDIA 显卡（$gpu_mode_now）：跳过 Waydroid/MAA（--with-arknights 已忽略）"
-    WITH_ARKNIGHTS=0
-  fi
-  if (( WITH_GAMING )) && [[ "$gpu_mode_now" == nvidia ]]; then
-    echo "==> 检测到纯 NVIDIA 显卡：跳过 Steam Gaming Mode（--with-gaming 已忽略）"
-    WITH_GAMING=0
-  fi
+# 纯 NVIDIA 独显直连时 gamescope 会话不正常，跳过 Steam Gaming Mode（hybrid 由核显出画面，不受影响）。
+# 确实要装就设 OHMYLINUX_FORCE_NVIDIA_EXTRAS=1
+if [[ "${OHMYLINUX_FORCE_NVIDIA_EXTRAS:-0}" != "1" ]] && (( WITH_GAMING )) && [[ "$(detect_gpu_mode)" == nvidia ]]; then
+  echo "==> 检测到纯 NVIDIA 显卡：跳过 Steam Gaming Mode（features.gaming 已忽略）"
+  WITH_GAMING=0
 fi
 
-user_flags=()
-(( WITH_GAMING ))     && user_flags+=(--with-gaming)
-(( WITH_ARKNIGHTS ))  && user_flags+=(--with-arknights)
-(( WITH_VSCODE_EXT )) && user_flags+=(--with-vscode-ext)
-(( WITH_RIME_GRAM ))  && user_flags+=(--with-rime-gram)
+# 已按显卡过滤过，告诉 install-user.sh 不要再按配置文件重新打开
+export OHMYLINUX_WITH_GAMING="$WITH_GAMING"
 
 if [[ -e /etc/NIXOS ]]; then
   bootstrap_nixos

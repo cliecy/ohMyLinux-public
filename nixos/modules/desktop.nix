@@ -4,9 +4,11 @@
   lib,
   pkgs,
   inputs,
+  settings,
   ...
 }:
 let
+  ime = settings.input;
   # 供 hypr-*-panel（GTK3 + GtkLayerShell 弹出面板）使用的独立 Python 运行时，
   # 避免把 GI_TYPELIB_PATH 污染到全局环境影响 GTK4 / KDE 应用。
   hyprpanelPython =
@@ -111,32 +113,35 @@ in
     NIXOS_OZONE_WL = "1";
   };
 
-  # ── 输入法：fcitx5（微信输入法 WeTypeX + 雾凇拼音 rime-ice + 万象语法模型 + 中文拼音 + 日语 Mozc）──
+  # ── 输入法：fcitx5 + 中文拼音，按 ohmylinux.toml 的 [input] 追加雾凇拼音 / 微信输入法 / Mozc ──
   i18n.inputMethod = {
     enable = true;
     type = "fcitx5";
     fcitx5 = {
       waylandFrontend = true;
       ignoreUserConfig = false;
-      addons = with pkgs; [
-        inputs.wetypex.packages.${pkgs.stdenv.hostPlatform.system}.fcitx5-wetypex
-        (fcitx5-rime.override {
-          librime = pkgs.librime.override {
-            plugins = [
-              pkgs.librime-lua
-              pkgs.librime-octagram
+      addons =
+        (with pkgs; [
+          qt6Packages.fcitx5-chinese-addons
+          fcitx5-gtk
+          kdePackages.fcitx5-qt
+        ])
+        ++ lib.optional ime.wetype inputs.wetypex.packages.${pkgs.stdenv.hostPlatform.system}.fcitx5-wetypex
+        ++ lib.optional ime.rime (
+          pkgs.fcitx5-rime.override {
+            librime = pkgs.librime.override {
+              plugins = [
+                pkgs.librime-lua
+                pkgs.librime-octagram
+              ];
+            };
+            rimeDataPkgs = [
+              pkgs.rime-ice
+              pkgs.rime-data
             ];
-          };
-          rimeDataPkgs = [
-            pkgs.rime-ice
-            pkgs.rime-data
-          ];
-        })
-        qt6Packages.fcitx5-chinese-addons
-        fcitx5-mozc
-        fcitx5-gtk
-        kdePackages.fcitx5-qt
-      ];
+          }
+        )
+        ++ lib.optional ime.mozc pkgs.fcitx5-mozc;
     };
   };
 
@@ -148,10 +153,7 @@ in
       noto-fonts-cjk-sans-static
       noto-fonts-cjk-serif-static
       noto-fonts-color-emoji
-      sarasa-gothic
-      wqy_zenhei
-      arphic-ukai # fonts-arphic-ukai / uming（Ubuntu 工作站同款楷体 / 明体）
-      arphic-uming
+      wqy_zenhei # Steam FHS 内的中文回退
       dejavu_fonts
       jetbrains-mono
       nerd-fonts.jetbrains-mono
@@ -172,7 +174,7 @@ in
       monospace = [
         "0xProto Nerd Font"
         "JetBrainsMono Nerd Font"
-        "Sarasa Mono SC"
+        "Noto Sans Mono CJK SC"
       ];
     };
   };
@@ -210,9 +212,6 @@ in
     xdpyinfo
     xdg-user-dirs
 
-    alacritty
-    ghostty
-
     kdePackages.qttools # qdbus / qdbus6
     kdePackages.kwallet
     kdePackages.kwallet-pam
@@ -221,19 +220,7 @@ in
     kdePackages.dolphin
     kdePackages.ark
     kdePackages.okular
-
-    # ── 与 Ubuntu 工作站 kubuntu-desktop 自带的 KDE 应用对齐 ──
     kdePackages.kcalc
-    kdePackages.kcharselect
-    kdePackages.ksystemlog
-    kdePackages.kjournald
-    kdePackages.skanpage
-    kdePackages.kmahjongg
-    kdePackages.kmines
-    kdePackages.kpat
-    kdePackages.ksudoku
-    haruna
-    remmina
     vim
   ];
 }

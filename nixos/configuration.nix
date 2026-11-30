@@ -4,17 +4,12 @@
   username,
   hostName,
   profile,
+  settings,
   ...
 }:
 let
-  # NVIDIA 驱动不支持 Waydroid 的硬件加速（只能软渲染，基本没法用）。机器上只要有 N 卡（nvidia / hybrid）就默认不装，
-  # 只有纯 AMD / Intel 显卡才装；从有改成无时，下次 rebuild 会自动卸掉（/var/lib/waydroid 的镜像数据保留）。
-  # 要强制开/关，在 /etc/ohmylinux/host.nix 里写 enableWaydroid = true/false;
-  enableWaydroid =
-    profile.enableWaydroid or (builtins.elem (profile.gpu or "amd") [
-      "amd"
-      "intel"
-    ]);
+  f = settings.features;
+  zerotierNetworks = f.zerotier_networks or [ ];
 in
 {
   networking.hostName = hostName;
@@ -38,7 +33,7 @@ in
   boot.kernel.sysctl = {
     # zram 为主 swap 时积极换出冷页
     "vm.swappiness" = 120;
-    # Waydroid / 容器 / KDE 文件监控避免 inotify 耗尽
+    # 容器 / KDE 文件监控避免 inotify 耗尽
     "fs.inotify.max_user_instances" = 1024;
   };
 
@@ -46,7 +41,7 @@ in
   hardware.enableRedistributableFirmware = true;
   hardware.i2c.enable = true; # ddcutil 读写 /dev/i2c-*（显示器 DDC/CI）
 
-  # 64GB 内存配 50%（32GB）zstd zram，与原 Ubuntu zram-generator 配置一致
+  # 内存的 50%（最多 32GB）做 zstd zram，与 Kubuntu 侧 templates/etc/systemd/zram-generator.conf 一致
   zramSwap = {
     enable = true;
     algorithm = "zstd";
@@ -60,30 +55,27 @@ in
     AllowSuspendThenHibernate = false;
   };
 
-  # ── 时区与语言（双系统 UTC + 简中界面 + 日语支持）─────────
-  time.timeZone = "Asia/Tokyo";
+  # ── 时区与语言（ohmylinux.toml 的 [system]）─────────────
+  time.timeZone = settings.system.timezone;
   time.hardwareClockInLocalTime = false;
 
-  i18n.defaultLocale = "zh_CN.UTF-8";
-  i18n.extraLocaleSettings.LANGUAGE = "zh_CN:zh:en_US:en";
-  i18n.supportedLocales = [
-    "en_US.UTF-8/UTF-8"
-    "zh_CN.UTF-8/UTF-8"
-    "ja_JP.UTF-8/UTF-8"
-  ];
+  i18n.defaultLocale = settings.system.locale;
+  i18n.supportedLocales = map (l: "${l}/UTF-8") (
+    lib.unique ([ settings.system.locale ] ++ (settings.system.extra_locales or [ ]))
+  );
 
-  # ── 网络与远程访问（有线网卡 Wake-on-LAN 统一见 peripherals.nix）──
+  # ── 网络与远程访问（有线网卡 Wake-on-LAN 见 peripherals.nix）──
   networking.networkmanager.enable = true;
   networking.firewall = {
     enable = true;
-    # 放行 Tailscale（有自己的 ACL）。Waydroid 的网桥 waydroid0 在启用 Waydroid 时由它的模块自己加进来
-    trustedInterfaces = [ "tailscale0" ];
-    # ZeroTier 网络里的任何成员都能直连本机，不整体信任，只按端口放行；要多开端口加在这里
-    interfaces."zt+".allowedTCPPorts = [ 22 ];
+    # 放行 Tailscale（有自己的 ACL）
+    trustedInterfaces = lib.optional f.tailscale "tailscale0";
+    # ZeroTier 网络里的任何成员都能直连本机，不整体信任，只按端口放行
+    interfaces."zt+".allowedTCPPorts = lib.optional (zerotierNetworks != [ ] && f.ssh_server) 22;
   };
 
   services.openssh = {
-    enable = true;
+    enable = f.ssh_server;
     settings = {
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
@@ -91,11 +83,10 @@ in
     };
   };
 
-  services.tailscale.enable = true;
-  services.zerotierone = {
+  services.tailscale.enable = f.tailscale;
+  services.zerotierone = lib.mkIf (zerotierNetworks != [ ]) {
     enable = true;
-    # 默认加入自己的网络；别的机器可在 /etc/ohmylinux/host.nix 里用 zerotierNetworks = [ ... ]; 覆盖（[] 即不加入）
-    joinNetworks = profile.zerotierNetworks or [ "cf719fd540a19d95" ];
+    joinNetworks = zerotierNetworks;
   };
 
   # ── 音频、蓝牙与基础系统服务 ─────────────────────────────
@@ -141,9 +132,8 @@ in
       "video"
       "render"
       "input"
-      "libvirtd"
-      "adbusers"
-    ];
+    ]
+    ++ lib.optional f.virtualisation "libvirtd";
   };
 
   # ── Nix、动态二进制兼容层与虚拟化 ─────────────────────────
@@ -170,13 +160,14 @@ in
     binfmt = true;
   };
 
-  # 为 portable-install 安装在 ~/.local/opt/ 下的绿色桌面软件（如 Antigravity）提供通用 FHS 运行环境
+  # 为 portable-install 安装在 ~/.local/opt/ 下的绿色桌面软件提供通用 FHS 运行环境
   # 原版 steam-run 的 FHS 不含 nss/nspr，Electron 包（Antigravity 等）会报 libnspr4.so 找不到
   environment.systemPackages = [
     (pkgs.steam.override { extraPkgs = p: [ p.nss p.nspr ]; }).run
-  ];
+  ]
+  ++ lib.optional f.virtualisation pkgs.distrobox;
 
-  # 供上游直装的原生 AI Agent 二进制（claude / opencode / codex / agy / pi / omp / magpie / pixi）、maa-gpu、uv wheel、bun 等零摩擦直接运行
+  # 让上游直装的预编译二进制（官方 curl | sh 安装的 CLI、pip/uv wheel 等）在 NixOS 上直接运行
   programs.nix-ld = {
     enable = true;
     libraries = with pkgs; [
@@ -206,28 +197,17 @@ in
       bzip2
       icu
       libxml2
-      # Magpie 桌面版（Wails）：GTK 3 + WebKitGTK 4.1
-      gtk3
-      webkitgtk_4_1
-      libsoup_3
-      pango
-      cairo
-      gdk-pixbuf
-      harfbuzz
-      at-spi2-atk
       fontconfig
     ];
   };
 
-  virtualisation.podman = {
+  # ── 可选：features.virtualisation ─────────────────────────
+  virtualisation.podman = lib.mkIf f.virtualisation {
     enable = true;
     defaultNetwork.settings.dns_enabled = true;
   };
-  virtualisation.libvirtd.enable = true;
-  programs.virt-manager.enable = true;
-
-  # 明日方舟 + MAA 所需的安卓容器（首次镜像初始化与 libhoudini 见 ./arknights/install.sh）
-  virtualisation.waydroid.enable = enableWaydroid;
+  virtualisation.libvirtd.enable = f.virtualisation;
+  programs.virt-manager.enable = f.virtualisation;
 
   system.stateVersion = "26.05";
 }

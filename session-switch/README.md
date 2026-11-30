@@ -27,11 +27,13 @@ Gaming Mode 里 Steam 的「切换到桌面」直接回到 Hyprland。
 
 ## 安装
 
+`./bootstrap.sh` 会自动安装（NixOS 上由 `nixos/modules/gaming-and-sessions.nix` 提供）。在 Kubuntu 上也可以单独运行：
+
 ```bash
-~/ohMyLinux/session-switch/install.sh
+./session-switch/install.sh
 ```
 
-会做三件事（需要 sudo）：
+它会做三件事（需要 sudo）：
 
 - 安装上面的脚本，以及 Steam「切换到桌面」会调用的 `/usr/lib/os-session-select`
 - 写 `/etc/sudoers.d/ohmylinux-session-switch`：只允许当前用户免密码运行

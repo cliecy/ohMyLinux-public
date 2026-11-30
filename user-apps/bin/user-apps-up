@@ -2,7 +2,7 @@
 # 并行把所有不受系统包管理器控制的用户态直装工具一键升级到最新版本。
 set -uo pipefail
 
-export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.bun/bin:$HOME/.pi/agent/bin:$HOME/.lmstudio/bin:$PATH"
+export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.bun/bin:$HOME/.pi/agent/bin:$PATH"
 
 pids=()
 names=()
@@ -28,12 +28,12 @@ if [[ -x "$HOME/.local/bin/claude" ]]; then
   run_bg "claude" "$HOME/.local/bin/claude" update
 fi
 
-# 3. Bun 全局包（如 @openai/codex、@deepseek-ai/dsh 等）
+# 3. Bun 全局包
 if command -v bun >/dev/null 2>&1 && [[ -f "$HOME/.bun/install/global/package.json" ]]; then
   run_bg "bun-global" bun update -g
 fi
 
-# 4. uv 全局工具（如 gsched、jellyfin-mpv-shim 等）
+# 4. uv 全局工具
 if command -v uv >/dev/null 2>&1; then
   run_bg "uv-tools" uv tool upgrade --all
 fi
@@ -79,7 +79,7 @@ if [[ "$(uname -m)" == "x86_64" ]]; then
 fi
 
 if (( ${#pids[@]} == 0 )); then
-  echo "未检测到可更新项，可先运行 ~/ohMyLinux/user-apps/install.sh。"
+  echo "没有检测到可升级的用户态 CLI。"
   exit 0
 fi
 
@@ -95,5 +95,4 @@ for i in "${!pids[@]}"; do
   fi
 done
 
-echo "提示：~/.local/opt/ 下的 Electron/桌面软件（如 Antigravity）支持应用内后台自动热更新。"
 exit "$fail"

@@ -1,0 +1,50 @@
+# ohMyLinux 本机配置模板。
+#
+# 用法：复制为仓库根目录下的 ohmylinux.toml（已被 .gitignore 排除，不会提交），按需修改后运行 ./bootstrap.sh。
+# 用 AI Agent 安装时，Agent 会按 AGENTS.md 的流程逐项询问你，再替你生成 ohmylinux.toml。
+# 没写的键一律取本模板里的默认值；默认值即「最小安装」：只有 Hyprland + KDE 桌面、终端、字体和中文输入法。
+# Kubuntu 与 NixOS 读同一份配置，标了「仅 NixOS」的项在 Kubuntu 上会被忽略（Kubuntu 沿用装系统时的设置）。
+
+[system]
+# 仅 NixOS：时区（如 "Asia/Shanghai"、"Asia/Tokyo"、"Europe/Berlin"）
+timezone = "UTC"
+# 仅 NixOS：界面语言
+locale = "zh_CN.UTF-8"
+# 仅 NixOS：额外生成的 locale（界面语言会自动包含在内）
+extra_locales = ["en_US.UTF-8"]
+
+[desktop]
+# Hyprland 快捷键启动的程序，填命令（不是包名）。留空表示自动选择。
+#   terminal     Super+Return；留空依次尝试 alacritty / ghostty / kitty / foot / konsole
+#   browser      Super+Shift+B；留空表示用系统默认浏览器（xdg-open）
+#   file_manager Super+Shift+F；留空依次尝试 dolphin / nautilus / thunar
+#   editor       Super+Shift+N；留空依次尝试 code / codium / zeditor / kate
+terminal = "alacritty"
+browser = ""
+file_manager = "dolphin"
+editor = ""
+
+[input]
+# fcitx5 中文拼音（fcitx5-chinese-addons）总会安装，下面是额外的输入法引擎
+rime = true          # 雾凇拼音 rime-ice
+wetype = false       # 微信输入法（fcitx5-wetypex，非官方适配，运行时会下载微信输入法原版组件）
+mozc = false         # 日语输入法 Mozc
+rime_gram = false    # 给雾凇拼音下载约 386MB 的万象语言模型（需 rime = true）
+
+[features]
+gaming = false            # Steam + Gaming Mode 登录会话（纯 NVIDIA 独显直连机器上会被跳过）
+mouse_buttons = false     # 带侧键的鼠标：前侧键 = Super+Tab，后侧键按住 = Super（keyd，自动识别鼠标，不限型号）
+wake_on_lan = false       # 所有有线网卡开启局域网唤醒
+ssh_server = false        # OpenSSH 服务端（禁用密码登录；Kubuntu 上要先放好 ~/.ssh/authorized_keys 才会启用）
+tailscale = false         # Tailscale 组网
+zerotier_networks = []    # 要加入的 ZeroTier 网络 ID；非空即安装并启用 ZeroTier
+virtualisation = false    # Podman + libvirt / virt-manager
+
+[packages]
+# 额外安装的软件，全部可选。仓库本身不预装任何第三方应用。
+# nix：nixpkgs 属性名，如 "firefox"、"vscode-fhs"、"kdePackages.kate"（仅 NixOS）
+# apt：Ubuntu 软件源里的包名，源里找不到的会自动跳过（仅 Kubuntu）
+# flatpak：Flathub 应用 ID，如 "org.zotero.Zotero"（两个系统都支持；非空才会启用 Flatpak）
+nix = []
+apt = []
+flatpak = []

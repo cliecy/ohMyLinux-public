@@ -3,7 +3,7 @@
 #   1. 解压或移入 ~/.local/opt/<app>/（保留用户态写权限，软件内置热更新可直接原位生效）
 #   2. 生成 ~/.local/bin/<app> 启动脚本（NixOS 下自动套 steam-run FHS 环境）
 #   3. 自动提取图标（支持直接从 Electron 的 resources/app.asar 解出高清图标）并写入 ~/.local/share/applications/<app>.desktop
-#   4. 登记到 ~/.local/opt/manifest.tsv，供 backup.sh 对称记录到 snapshot/packages/portable-apps.txt
+#   4. 登记到 ~/.local/opt/manifest.tsv（可选的 extras/backup.sh 会把它一并备份）
 #
 # 用法：
 #   portable-install [--move] <目录 | 压缩包 | .AppImage> [应用ID]
@@ -220,7 +220,7 @@ Categories=Development;Utility;
 EOF
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" 2>/dev/null || true
 
-# 登记到 ~/.local/opt/manifest.tsv 供 backup.sh 记录
+# 登记到 ~/.local/opt/manifest.tsv（extras/backup.sh 会备份它）
 MANIFEST="$OPT_ROOT/manifest.tsv"
 touch "$MANIFEST"
 tmp_m="$(mktemp)"

@@ -1,1 +1,0 @@
-antigravity	Antigravity	2.35.2	https://antigravity.google/download

@@ -51,5 +51,3 @@ hl.layer_rule({ match = { namespace = "^(swaync-control-center|swaync-notificati
 hl.layer_rule({ match = { namespace = "wofi" }, blur = true })
 hl.layer_rule({ match = { namespace = "hypr-ddc-panel" }, blur = true })
 
--- Waydroid（明日方舟）: 固定 16:9 浮动窗口, 平铺会把画面拉变形
-hl.window_rule({ match = { class = "^(Waydroid)$" }, float = true, size = "640 360", center = true })

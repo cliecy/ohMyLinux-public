@@ -4,7 +4,7 @@
 #   hypr-watchdog status     打印当前各项指标
 #   hypr-watchdog restart    保存日志后干净地重启 Hyprland（快捷键也走这里）
 #
-# 检查项和处理（2026-11-20 那次坏掉时的现场见 TROUBLESHOOTING.md）：
+# 检查项和处理：
 #   - hyprctl 连续约 40 秒没响应：Hyprland 卡死了，保存日志后自动重启。
 #   - X11 连接卡住（XWayland 没了但 socket 还在）：弹通知问要不要重启。
 #   - fcitx5 没了或不响应、但 X11 正常：自动重启 fcitx5。

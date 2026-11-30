@@ -1,8 +1,0 @@
-# 识别账号拥有的干员：maa operbox
-[[tasks]]
-type = "StartUp"
-params = { client_type = "Official", start_game_enabled = true }
-
-[[tasks]]
-type = "OperBox"
-params = { enable = true }
