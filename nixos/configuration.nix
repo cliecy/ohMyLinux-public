@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   pkgs,
   username,
@@ -209,8 +210,23 @@ in
       icu
       libxml2
       fontconfig
+      # PySide6 / Qt 的 wheel：QtGui 要 freetype，QtNetwork 要 brotli 和 gssapi（krb5），
+      # xcb 平台插件（XWayland 下）要 xcb-util 系列
+      freetype
+      brotli
+      krb5
+      libxcb-cursor
+      libxcb-wm
+      libxcb-image
+      libxcb-keysyms
+      libxcb-render-util
+      libxcb-util
     ];
   };
+
+  # python-build-standalone（uv 管理的 Python 等）这类自带 OpenSSL 的预编译程序
+  # 默认只认 /etc/ssl/cert.pem 或按哈希命名的 /etc/ssl/certs，NixOS 两样都没有，HTTPS 一律证书校验失败
+  environment.etc."ssl/cert.pem".source = config.security.pki.caBundle;
 
   # ── 可选：features.virtualisation ─────────────────────────
   virtualisation.podman = lib.mkIf f.virtualisation {
