@@ -1,10 +1,14 @@
 #!/bin/sh
 # usage: hypr-screenshot region|window|output
-dir="$(xdg-user-dir PICTURES)/屏幕截图"; mkdir -p "$dir"
+pic="$(xdg-user-dir PICTURES 2>/dev/null || true)"
+dir="${pic:-${XDG_PICTURES_DIR:-$HOME/Pictures}}/屏幕截图"; mkdir -p "$dir"
 file="$dir/$(date +'%Y-%m-%d_%H-%M-%S').png"
 case "${1:-region}" in
   region) geom=$(slurp -d) || exit 0; grim -g "$geom" "$file" ;;
-  window) geom=$(hyprctl -j activewindow | jq -r '"\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"'); grim -g "$geom" "$file" ;;
+  window)
+    geom=$(hyprctl -j activewindow | jq -r 'if .at and .size then "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])" else empty end')
+    [ -n "$geom" ] || { notify-send "Screenshot" "当前没有活动窗口"; exit 1; }
+    grim -g "$geom" "$file" ;;
   output) grim -o "$(hyprctl -j monitors | jq -r '.[] | select(.focused) | .name')" "$file" ;;
 esac
 [ -f "$file" ] || exit 1

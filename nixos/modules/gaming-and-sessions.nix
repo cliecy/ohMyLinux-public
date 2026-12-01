@@ -19,6 +19,10 @@ let
   # 核显+独显笔记本（hybrid）由核显出画面，不受影响。
   enableSteam = settings.features.gaming;
   enableGamingMode = enableSteam && (profile.gpu or "amd") != "nvidia";
+  allowedSwitchTargets = [
+    "hyprland"
+    "kde"
+  ] ++ lib.optional enableGamingMode "gaming";
 
   sessionDesktopDir = "${config.services.displayManager.sessionData.desktops}/share/wayland-sessions";
 
@@ -132,14 +136,14 @@ in
     };
   };
 
-  # 仅放行本地活跃会话中的当前用户触发上述三个固定实例（防远程 SSH 触发；在 Steam FHS bwrap 内同样生效）
+  # 仅放行本地活跃会话中的当前用户触发已启用的固定实例（防远程 SSH 触发；在 Steam FHS bwrap 内同样生效）
   security.polkit.extraConfig = ''
     polkit.addRule(function(action, subject) {
       if (action.id == "org.freedesktop.systemd1.manage-units" &&
           subject.user == "${username}" &&
           subject.local && subject.active &&
           action.lookup("verb") == "start" &&
-          /^ohmylinux-session-switch@(hyprland|kde|gaming)\.service$/.test(action.lookup("unit"))) {
+          /^ohmylinux-session-switch@(${lib.concatStringsSep "|" allowedSwitchTargets})\.service$/.test(action.lookup("unit"))) {
         return polkit.Result.YES;
       }
     });
@@ -149,17 +153,10 @@ in
   security.sudo.extraRules = [
     {
       users = [ username ];
-      commands =
-        map
-          (t: {
-            command = "/run/current-system/sw/bin/ohmylinux-session-switch ${t}";
-            options = [ "NOPASSWD" ];
-          })
-          [
-            "hyprland"
-            "kde"
-            "gaming"
-          ];
+      commands = map (t: {
+        command = "/run/current-system/sw/bin/ohmylinux-session-switch ${t}";
+        options = [ "NOPASSWD" ];
+      }) allowedSwitchTargets;
     }
   ];
 

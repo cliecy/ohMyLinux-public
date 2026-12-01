@@ -7,8 +7,9 @@ if ! command -v hyprsunset >/dev/null; then
   fi
   exit 1
 fi
-if pidof hyprsunset >/dev/null; then
-  pkill hyprsunset; notify-send "Night light: off"
+uid="$(id -u)"
+if pgrep -u "$uid" -x hyprsunset >/dev/null; then
+  pkill -u "$uid" -x hyprsunset; notify-send "Night light: off"
 else
   nohup hyprsunset -t 4000 >/dev/null 2>&1 & notify-send "Night light: 4000K"
 fi

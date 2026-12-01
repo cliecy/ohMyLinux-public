@@ -343,8 +343,8 @@ def main(name, factory):
     if not acquire_or_toggle(name):
         return 0
     win = factory()
-    signal.signal(signal.SIGTERM, lambda *_: GLib.idle_add(win.quit))
-    signal.signal(signal.SIGINT, lambda *_: GLib.idle_add(win.quit))
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (win.quit(), False)[1])
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (win.quit(), False)[1])
     win.show_all()
     Gtk.main()
     return 0

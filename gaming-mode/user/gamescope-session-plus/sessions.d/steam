@@ -11,35 +11,23 @@ SCREEN_HEIGHT=1080
 _solo="${XDG_STATE_HOME:-$HOME/.local/state}/hypr/monitor-solo.conf"
 _off=$(sed -nE 's/^monitor *= *desc:.* ([^ ,]+) *, *disable.*/\1/p' "$_solo" 2>/dev/null | head -n1)
 
-if [[ -n "$_off" ]]; then
-  # Hyprland 单屏模式软关了一台：挑没被关的那台
-  for _d in /sys/class/drm/card*-*; do
-    [[ "$(cat "$_d/status" 2>/dev/null)" == connected ]] || continue
-    grep -qaF "$_off" "$_d/edid" 2>/dev/null && continue
-    _n=${_d##*/}; OUTPUT_CONNECTOR=${_n#card*-}
-    break
+for _prefer_non_nv in 1 0; do
+  for _d in /sys/class/drm/card*-DP-* /sys/class/drm/card*-HDMI-* /sys/class/drm/card*-*; do
+    [[ -f "$_d/status" && "$(cat "$_d/status" 2>/dev/null)" == "connected" ]] || continue
+    [[ -n "$_off" ]] && grep -qaF "$_off" "$_d/edid" 2>/dev/null && continue
+    _base=${_d##*/}
+    _vend=$(cat "/sys/class/drm/${_base%%-*}/device/vendor" 2>/dev/null || true)
+    (( _prefer_non_nv )) && [[ "$_vend" == "0x10de" ]] && continue
+    OUTPUT_CONNECTOR=${_base#card*-}
+    _mode=$(head -n1 "$_d/modes" 2>/dev/null || true)
+    if [[ "$_mode" =~ ^([0-9]+)x([0-9]+) ]]; then
+      SCREEN_WIDTH="${BASH_REMATCH[1]}"
+      SCREEN_HEIGHT="${BASH_REMATCH[2]}"
+    fi
+    break 2
   done
-fi
-
-if [[ -z "$OUTPUT_CONNECTOR" ]]; then
-  for _prefer_non_nv in 1 0; do
-    for _d in /sys/class/drm/card*-DP-* /sys/class/drm/card*-HDMI-* /sys/class/drm/card*-*; do
-      [[ -f "$_d/status" && "$(cat "$_d/status" 2>/dev/null)" == "connected" ]] || continue
-      [[ -n "$_off" ]] && grep -qaF "$_off" "$_d/edid" 2>/dev/null && continue
-      _base=${_d##*/}
-      _vend=$(cat "/sys/class/drm/${_base%%-*}/device/vendor" 2>/dev/null || true)
-      (( _prefer_non_nv )) && [[ "$_vend" == "0x10de" ]] && continue
-      OUTPUT_CONNECTOR=${_base#card*-}
-      _mode=$(head -n1 "$_d/modes" 2>/dev/null || true)
-      if [[ "$_mode" =~ ^([0-9]+)x([0-9]+) ]]; then
-        SCREEN_WIDTH="${BASH_REMATCH[1]}"
-        SCREEN_HEIGHT="${BASH_REMATCH[2]}"
-      fi
-      break 2
-    done
-  done
-fi
-unset _solo _off _d _n _prefer_non_nv _base _vend _mode
+done
+unset _solo _off _d _prefer_non_nv _base _vend _mode
 
 # 显示器支持就开 VRR，不支持也不会出错
 ADAPTIVE_SYNC=1

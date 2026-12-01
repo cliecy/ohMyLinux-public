@@ -79,7 +79,8 @@ done | awk -F'\t' -v OFS='\t' '
 if [[ ${1:-} == --list ]]; then cut -f3 <<<"$entries"; exit; fi
 
 if [[ -n ${1:-} ]]; then
-  choice=$(cut -f3 <<<"$entries" | grep -F -- "$1" | head -1)
+  choice=$(awk -F'\t' -v q="$1" '{ s=$3; sub(/^(● |   )/, "", s); if (s == q || $3 == q) { print $3; exit } }' <<<"$entries")
+  [[ -n $choice ]] || choice=$(cut -f3 <<<"$entries" | grep -F -- "$1" | head -1)
   [[ -n $choice ]] || { notify-send "声音输出" "没有找到「$1」"; exit 1; }
 else
   choice=$( { cut -f3 <<<"$entries"; echo "   高级设置 (pavucontrol)"; } |
@@ -95,6 +96,8 @@ sleep 0.5
 dev=${card#alsa_card.}
 dev=${dev#bluez_card.}
 sink=$(pactl list short sinks | awk -v d="$dev" 'index($2, d) {print $2; exit}')
-[[ -n $sink ]] && pactl set-default-sink "$sink"
-for i in $(pactl list short sink-inputs | cut -f1); do pactl move-sink-input "$i" "$sink" 2>/dev/null; done
+if [[ -n $sink ]]; then
+  pactl set-default-sink "$sink"
+  for i in $(pactl list short sink-inputs | cut -f1); do pactl move-sink-input "$i" "$sink" 2>/dev/null; done
+fi
 notify-send -t 2000 "声音输出" "${label#*[● ] }"

@@ -46,10 +46,11 @@
       # --impure 模式下自动读取本机的 /etc/ohmylinux/host.nix 与 /etc/nixos/hardware-configuration.nix；
       # 纯评估模式（如 nix flake show）下自动回退为安全占位，不报错。
       isImpure = builtins ? currentSystem;
+      hasAbsPath = s: nixpkgs.lib.hasPrefix "/" s && builtins.pathExists s;
 
       envHostNix = builtins.getEnv "OHMYLINUX_HOST_NIX";
       hostNixStr = if envHostNix != "" then envHostNix else "/etc/ohmylinux/host.nix";
-      localHostCfg = if isImpure && builtins.pathExists hostNixStr then import (/. + hostNixStr) else { };
+      localHostCfg = if isImpure && hasAbsPath hostNixStr then import (/. + hostNixStr) else { };
 
       mergedBase = baseProfile // localHostCfg;
 
@@ -62,7 +63,7 @@
         else
           "/etc/nixos/hardware-configuration.nix";
 
-      hasRealHwConfig = isImpure && builtins.pathExists hwCandidateStr;
+      hasRealHwConfig = isImpure && hasAbsPath hwCandidateStr;
       hwModule =
         if hasRealHwConfig then
           import (/. + hwCandidateStr)
@@ -82,15 +83,18 @@
       configStr =
         if envConfig != "" then envConfig else toString (mergedBase.configPath or "/etc/ohmylinux/ohmylinux.toml");
       userConfig =
-        if isImpure && builtins.pathExists configStr then
+        if isImpure && hasAbsPath configStr then
           builtins.fromTOML (builtins.readFile (/. + configStr))
         else
           { };
       settings = nixpkgs.lib.recursiveUpdate (builtins.fromTOML (builtins.readFile ./ohmylinux.example.toml)) userConfig;
 
-      # 进一步的 NixOS 定制：/etc/ohmylinux/local.nix 是普通 NixOS 模块，存在就导入（不进 Git）
+      # 进一步的 NixOS 定制：/etc/ohmylinux/local.nix 是普通 NixOS 模块，存在就导入（不进 Git）；
+      # --root /mnt 安装时可通过 OHMYLINUX_LOCAL_NIX 指定目标路径，避免误读宿主机配置
+      envLocalNix = builtins.getEnv "OHMYLINUX_LOCAL_NIX";
+      localNixStr = if envLocalNix != "" then envLocalNix else "/etc/ohmylinux/local.nix";
       localModule =
-        if isImpure && builtins.pathExists /etc/ohmylinux/local.nix then [ /etc/ohmylinux/local.nix ] else [ ];
+        if isImpure && hasAbsPath localNixStr then [ (/. + localNixStr) ] else [ ];
 
       pkgs = import nixpkgs {
         inherit system;
@@ -121,19 +125,22 @@
             hostName = effectiveHost;
             profile = effectiveProfile;
           };
-          modules = [
-            chaotic.nixosModules.default
-            nix-flatpak.nixosModules.nix-flatpak
+          modules =
+            nixpkgs.lib.optionals (settings.features.gaming or false) [
+              chaotic.nixosModules.default
+            ]
+            ++ [
+              nix-flatpak.nixosModules.nix-flatpak
 
-            ./nixos/modules/hardware-auto.nix
-            ./nixos/configuration.nix
-            ./nixos/modules/gpu.nix
-            ./nixos/modules/desktop.nix
-            ./nixos/modules/gaming-and-sessions.nix
-            ./nixos/modules/peripherals.nix
-            ./nixos/modules/apps.nix
-          ]
-          ++ localModule;
+              ./nixos/modules/hardware-auto.nix
+              ./nixos/configuration.nix
+              ./nixos/modules/gpu.nix
+              ./nixos/modules/desktop.nix
+              ./nixos/modules/gaming-and-sessions.nix
+              ./nixos/modules/peripherals.nix
+              ./nixos/modules/apps.nix
+            ]
+            ++ localModule;
         };
     in
     {

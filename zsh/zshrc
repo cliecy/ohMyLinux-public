@@ -43,8 +43,14 @@ setopt HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE SHARE_HISTORY
 # Claude Code 的 shell 快照只带走别名和函数、带不走 chpwd 钩子，cd=z 会让每条命令都弹 zoxide 配置警告，所以那里不绑
 (( $+commands[zoxide] )) && [[ -z "${CLAUDECODE:-}" ]] && alias cd=z
 
-# 按当前软链接解析仓库根目录，自动加载各模块自带的 zsh 片段（克隆在任意路径都生效）
-for f in ${${(%):-%x}:A:h:h}/*/zsh/*.zsh(N); do source $f; done
+# 按当前软链接解析仓库根目录，自动加载各模块自带的 zsh 片段（仅在 ~/.zshrc 为软链接且指向当前用户的仓库时生效）
+if [[ -L "${(%):-%x}" ]]; then
+  _oml_root="${${(%):-%x}:A:h:h}"
+  if [[ -O "$_oml_root" && -f "$_oml_root/bootstrap.sh" ]]; then
+    for f in "$_oml_root"/*/zsh/*.zsh(N); do source "$f"; done
+  fi
+  unset _oml_root
+fi
 
 # p10k 外观配置；想重新选样式就跑 p10k configure
 [[ -f ~/.p10k.zsh ]] && source ~/.p10k.zsh

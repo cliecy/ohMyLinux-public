@@ -6,9 +6,11 @@
 # Super+Ctrl+数字（--jump）：不搬工作区，焦点和鼠标跳到它所在的屏；不存在就在当前屏新建。
 # 用法: hypr-workspace-go [--jump] <编号>
 jump=
-[ "$1" = --jump ] && { jump=1; shift; }
-n=$1
-[ -n "$n" ] || { echo "用法: $(basename "$0") [--jump] <编号>" >&2; exit 2; }
+[ "${1:-}" = --jump ] && { jump=1; shift; }
+n="${1:-}"
+case "$n" in
+  ''|*[!0-9]*) echo "用法: $(basename "$0") [--jump] <数字编号>" >&2; exit 2 ;;
+esac
 if [ -n "$jump" ]; then
   hyprctl dispatch "hl.dsp.focus({ workspace = $n })" >/dev/null
   exit
@@ -16,12 +18,14 @@ fi
 # 输出「当前屏 显示着它的另一块屏」，后者为空表示它没显示在别的屏上
 res=$(hyprctl monitors -j | jq -r --argjson n "$n" '
   (.[] | select(.focused) | .name) as $cur |
-  [$cur, (.[] | select(.activeWorkspace.id == $n and .name != $cur and (.disabled | not)) | .name)] | join(" ")')
-# shellcheck disable=SC2086
-set -- $res
-cur=$1 other=$2
+  [$cur, (.[] | select(.activeWorkspace.id == $n and .name != $cur and (.disabled | not)) | .name)] | @tsv')
+IFS='	' read -r cur other <<EOF
+$res
+EOF
 if [ -n "$other" ]; then
-  hyprctl --batch "dispatch hl.dsp.workspace.swap_monitors({ monitor1 = \"$cur\", monitor2 = \"$other\" }); dispatch hl.dsp.focus({ workspace = $n })" >/dev/null
+  cur_q=$(jq -rn --arg s "$cur" '$s | tojson')
+  other_q=$(jq -rn --arg s "$other" '$s | tojson')
+  hyprctl --batch "dispatch hl.dsp.workspace.swap_monitors({ monitor1 = $cur_q, monitor2 = $other_q }); dispatch hl.dsp.focus({ workspace = $n })" >/dev/null
 else
   hyprctl dispatch "hl.dsp.focus({ workspace = $n, on_current_monitor = true })" >/dev/null
 fi

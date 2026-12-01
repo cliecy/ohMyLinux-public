@@ -82,9 +82,11 @@ fi
 
 # 一次性取出暂存区里的软链接与文件大小，避免逐个文件调用 git
 declare -A IS_LINK=() SIZE=()
-while IFS=$'\t' read -r meta path; do
+while IFS= read -r -d '' entry; do
+  meta="${entry%%$'\t'*}"
+  path="${entry#*$'\t'}"
   [[ "${meta%% *}" == 120000 ]] && IS_LINK["$path"]=1
-done < <(git ls-files -s)
+done < <(git ls-files -s -z)
 mapfile -t sizes < <(printf ':%s\n' "${FILES[@]}" | git cat-file --batch-check='%(objectsize)')
 for i in "${!FILES[@]}"; do
   SIZE["${FILES[$i]}"]="${sizes[$i]%% *}"
@@ -103,7 +105,9 @@ for f in "${FILES[@]}"; do
   first="$(head -n1 "$SRC/$f" 2>/dev/null | tr -d '\0' || true)"
   if [[ "$first" =~ ^#!.*python ]]; then
     PY+=("$f")
-  elif [[ "$first" =~ ^#!.*(/|[[:space:]])(ba|da)?sh([[:space:]]|$) ]]; then
+  elif [[ "$first" =~ ^#!.*(/|[[:space:]])(ba|da)?sh([[:space:]]|$) ]] \
+    || [[ "$first" =~ ^#[[:space:]]*shellcheck[[:space:]].*shell=(ba|da)?sh ]] \
+    || [[ "$f" == *.sh ]]; then
     [[ "$f" =~ $SHELLCHECK_SKIP_RE ]] || SH+=("$f")
   fi
 done
@@ -184,7 +188,7 @@ pat_args=()
 for re in "${SECRET_RES[@]}"; do pat_args+=(-e "$re"); done
 if [[ "$MODE" == staged ]]; then
   # 只看本次新增的行
-  hits="$(git diff --cached -U0 --no-color --diff-filter=ACMR \
+  hits="$(git diff --cached -U0 --no-color --src-prefix=a/ --dst-prefix=b/ --diff-filter=ACMR \
     | awk '/^\+\+\+ /{file=substr($0,7); next} /^@@/{split($3,a,/[+,]/); line=a[2]; next}
            /^\+/{print file ":" line ":" substr($0,2); line++}' \
     | grep -E "${pat_args[@]}" | grep -v '^check\.sh:' || true)"

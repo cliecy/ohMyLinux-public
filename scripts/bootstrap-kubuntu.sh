@@ -33,12 +33,13 @@ install_wetypex() {
   local url tmp_deb
   url="$(curl -fsSL --connect-timeout 15 https://api.github.com/repos/panxuc/fcitx5-wetypex/releases/latest 2>/dev/null \
     | jq -r '.assets[]?.browser_download_url | select(test("amd64\\.deb$"))' | head -n1 || true)"
-  if [[ -z "$url" ]]; then
-    echo "警告：未能获取 fcitx5-wetypex 下载地址，将自动使用雾凇拼音作为默认输入法" >&2
+  if [[ -z "$url" || "$url" != https://github.com/panxuc/fcitx5-wetypex/releases/download/* ]]; then
+    echo "警告：未能获取合法的 fcitx5-wetypex 下载地址，将自动使用雾凇拼音作为默认输入法" >&2
     return
   fi
   tmp_deb="$(mktemp --suffix=.deb)"
-  if curl -fL --connect-timeout 15 -o "$tmp_deb" "$url"; then
+  chmod 644 "$tmp_deb"
+  if curl -fL --connect-timeout 15 --max-time 180 -o "$tmp_deb" "$url"; then
     sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$tmp_deb" || true
   fi
   rm -f "$tmp_deb"
@@ -77,8 +78,8 @@ ethernet.wake-on-lan=64
 EOF
   sudo chmod 644 /etc/NetworkManager/conf.d/90-wake-on-lan.conf
   if command -v nmcli >/dev/null 2>&1; then
-    nmcli -t -f UUID,TYPE con show 2>/dev/null | awk -F: '$2=="802-3-ethernet"{print $1}' | while read -r uuid; do
-      [[ -n "$uuid" ]] && nmcli con mod "$uuid" 802-3-ethernet.wake-on-lan magic 2>/dev/null || true
+    { nmcli -t -f UUID,TYPE con show 2>/dev/null || true; } | awk -F: '$2=="802-3-ethernet"{print $1}' | while read -r uuid; do
+      [[ -n "$uuid" ]] && sudo nmcli con mod "$uuid" 802-3-ethernet.wake-on-lan magic 2>/dev/null || true
     done
     sudo systemctl reload NetworkManager 2>/dev/null || true
   fi
@@ -94,9 +95,13 @@ setup_ssh_server() {
   dpkg -s openssh-server >/dev/null 2>&1 && had_sshd=1
   install_available_apt "SSH 服务端" openssh-server
   # 仅当当前用户已配置公钥时才写入禁用密码登录的加固，防止新机器尚未传密钥时锁死 SSH
+  # OpenSSH 采用 first-match-wins，前缀 10- 确保优先于 50-cloud-init.conf 等系统默认文件
   if [[ -s "$HOME/.ssh/authorized_keys" ]]; then
-    run_cmd sudo install -D -m 644 "$REPO/templates/etc/ssh/sshd_config.d/99-hardening.conf" /etc/ssh/sshd_config.d/99-hardening.conf
+    run_cmd sudo install -D -m 644 "$REPO/templates/etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf" /etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf
+    run_cmd sudo rm -f /etc/ssh/sshd_config.d/99-hardening.conf
+    run_cmd sudo sshd -t
     run_cmd sudo systemctl enable --now ssh.socket 2>/dev/null || true
+    run_cmd sudo systemctl reload-or-restart ssh.service 2>/dev/null || true
   elif (( ! had_sshd )); then
     # 本次才装上 sshd 且还没有公钥：不能写禁用密码的加固，那就先别让它以密码登录方式对外开着
     echo "==> 尚未配置 ~/.ssh/authorized_keys：暂不启用 SSH 服务"
@@ -197,6 +202,7 @@ bootstrap_kubuntu() {
   run_cmd sudo install -D -m 644 "$REPO/templates/etc/sysctl.d/99-zram-swappiness.conf" /etc/sysctl.d/99-zram-swappiness.conf
   # 允许 ~/.local/opt 下的绿色版 Electron 应用正常启用 Chromium 命名空间沙盒
   run_cmd sudo install -D -m 644 "$REPO/templates/etc/sysctl.d/20-apparmor.conf" /etc/sysctl.d/20-apparmor.conf
+  run_cmd sudo sysctl --system >/dev/null 2>&1 || true
 
   # 确保加载 i2c-dev 内核模块，供 ddcutil 控制外接显示器硬件亮度与输入源（Hyprland 里 Super+Alt+D）
   if [[ ! -f /etc/modules-load.d/i2c-dev.conf ]]; then

@@ -41,7 +41,7 @@ let
 
   rebuildCli = pkgs.writeShellScriptBin "ohmylinux-rebuild" ''
     set -euo pipefail
-    REPO="${repoPath}"
+    REPO=${lib.escapeShellArg repoPath}
     action="''${1:-switch}"
     shift || true
     exec sudo nixos-rebuild "$action" --impure --flake "$REPO#default" "$@"
@@ -58,7 +58,7 @@ let
 
   gpuSwitchCli = pkgs.writeShellScriptBin "ohmylinux-gpu" ''
     set -euo pipefail
-    REPO="${repoPath}"
+    REPO=${lib.escapeShellArg repoPath}
     HOST_FILE="/etc/ohmylinux/host.nix"
 
     usage() {
@@ -91,10 +91,22 @@ let
           echo "没有 $HOST_FILE，请先在仓库里运行 ./bootstrap.sh" >&2
           exit 1
         fi
+        backup="$(mktemp)"
+        trap 'rm -f "$backup"' EXIT
+        cp -p "$HOST_FILE" "$backup"
         sudo sed -i -E "s/^([[:space:]]*gpu[[:space:]]*=[[:space:]]*\")[^\"]+(\";)/\1$target\2/" "$HOST_FILE"
+        if ! grep -qE "^[[:space:]]*gpu[[:space:]]*=[[:space:]]*\"$target\";" "$HOST_FILE"; then
+          sudo cp "$backup" "$HOST_FILE"
+          echo "错误：$HOST_FILE 中未找到 gpu = \"...\"; 字段，已回滚。" >&2
+          exit 1
+        fi
         echo "==> 已更新本机 $HOST_FILE: gpu = \"$target\"（Git 工作区保持干净）"
         echo "==> 执行 sudo nixos-rebuild $action --impure --flake $REPO#default"
-        sudo nixos-rebuild "$action" --impure --flake "$REPO#default"
+        if ! sudo nixos-rebuild "$action" --impure --flake "$REPO#default"; then
+          echo "==> nixos-rebuild 失败，回滚 $HOST_FILE" >&2
+          sudo cp "$backup" "$HOST_FILE"
+          exit 1
+        fi
         if [[ "$action" == "boot" ]]; then
           echo "==> 已写入下次启动项。关机换卡或 reboot 后生效。"
         fi
@@ -143,7 +155,7 @@ in
   # 内核用 7.3 系列（与 Ubuntu 26.10 同代，nixpkgs 官方构建，有二进制缓存）。
   # 不用 linuxPackages（6.18 LTS，太旧），也不要换成 CachyOS 等第三方内核：实际用下来不稳定。
   # 7.3 停止维护后 nixpkgs 会删掉这个属性，届时退到当时的最新稳定内核
-  boot.kernelPackages = pkgs.linuxPackages_7_3 or pkgs.linuxPackages_latest;
+  boot.kernelPackages = lib.mkDefault (pkgs.linuxPackages_7_3 or pkgs.linuxPackages_latest);
 
   services.xserver.videoDrivers =
     if isNvidia then
@@ -178,7 +190,8 @@ in
     # RTX 5090 that hit NV_ERR_NO_MEMORY and resume left Hyprland stuck
     # retrying a 640x480 modeset at 100% CPU. Save VRAM to disk instead.
     moduleParams.nvidia.NVreg_TemporaryFilePath = "/var/tmp";
-    open = true;
+    # Turing 及以上使用开源内核模块；Pascal/Maxwell 老卡可在 /etc/ohmylinux/local.nix 设为 false
+    open = lib.mkDefault true;
     nvidiaSettings = true;
     package = config.boot.kernelPackages.nvidiaPackages.stable;
   };

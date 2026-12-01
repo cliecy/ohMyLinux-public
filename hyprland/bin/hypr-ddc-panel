@@ -3,12 +3,15 @@
 # 每台屏：切输入源、亮度、音量、静音、在本机软关闭。
 # 硬件读写直接用 ddcutil（总线由 `hypr-ddc info` 给出），切输入源交给 `hypr-ddc input`，
 # 这样和 hypr-monitor-solo 的联动只有一份逻辑。公共部分在 ../lib/hyprpanel.py。
+import fcntl
 import os
 import sys
 import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 from hyprpanel import BIN, GLib, Gtk, LayerPanel, label, main, run  # noqa: E402
+
+DDC_LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "hypr-ddc.lock")
 
 NAMES = {"left": "左屏", "right": "右屏"}
 PORTS = [("hdmi1", "HDMI 1"), ("hdmi2", "HDMI 2"), ("dp", "DP"), ("dp2", "DP 2"), ("usbc", "USB-C")]
@@ -27,9 +30,10 @@ def read_info():
         # 第 9、10 列（这台屏有哪些输入口、是否回应 DDC/CI）是后加的，没有就按老样子全显示
         ports = parts[8].split(",") if len(parts) >= 9 and parts[8] else [p for p, _ in PORTS if p != "dp2"]
         ddc = not (len(parts) >= 10 and parts[9] == "0")
+        desc = parts[10] if len(parts) >= 11 and parts[10] else ""
         mons.append(dict(side=side, serial=serial, home=home, target=target.split(),
                          disabled=disabled == "1", last=None if last == "-" else last,
-                         model=model, title=title, ports=ports, ddc=ddc))
+                         model=model, title=title, ports=ports, ddc=ddc, desc=desc))
     return mons
 
 
@@ -47,7 +51,9 @@ class Monitor:
 
     # ---- 硬件 ----
     def ddc(self, *args):
-        return run(["ddcutil", *self.info["target"], "--noverify", *args])
+        with open(DDC_LOCK, "w") as lf:
+            fcntl.flock(lf, fcntl.LOCK_EX)
+            return run(["ddcutil", *self.info["target"], "--noverify", *args])
 
     def getvcp(self, code):
         out = self.ddc("getvcp", code, "--terse").split()
@@ -234,10 +240,15 @@ class Monitor:
         threading.Thread(target=work, daemon=True).start()
 
     def on_solo(self, _b):
-        arg = "restore" if self.info["disabled"] else self.info["side"]
+        if self.info["disabled"]:
+            cmd = [f"{BIN}/hypr-monitor-solo", "restore"]
+        elif self.info.get("desc"):
+            cmd = [f"{BIN}/hypr-monitor-solo", "off", self.info["desc"]]
+        else:
+            cmd = [f"{BIN}/hypr-monitor-solo", self.info["side"]]
 
         def work():
-            run([f"{BIN}/hypr-monitor-solo", arg], timeout=10)
+            run(cmd, timeout=10)
             GLib.idle_add(self.panel.reload_state)
         threading.Thread(target=work, daemon=True).start()
 

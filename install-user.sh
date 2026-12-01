@@ -3,6 +3,10 @@
 # Kubuntu 与 NixOS 通用，可重复运行（幂等）。选择项来自 ohmylinux.toml（见 ohmylinux.example.toml）。
 set -euo pipefail
 [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0，不要加 sudo" >&2; exit 1; }
+if [[ -n "${OHMYLINUX_CONFIG:-}" ]] && command -v realpath >/dev/null 2>&1; then
+  OHMYLINUX_CONFIG="$(realpath -m "$OHMYLINUX_CONFIG")"
+  export OHMYLINUX_CONFIG
+fi
 cd "$(dirname "$0")"
 REPO="$PWD"
 CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -78,7 +82,14 @@ echo "=== [4/8] 用户态软件工具（portable-install / user-apps-up）==="
 # Hyprland 快捷键与 waybar 用的默认程序（ohmylinux.toml 的 [desktop]），写到 ~/.local/state/hypr，不进 Git
 HYPR_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hypr"
 mkdir -p "$HYPR_STATE"
-lua_str() { local v="${1//\\/\\\\}"; printf '"%s"' "${v//\"/\\\"}"; }
+lua_str() {
+  local v="$1"
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  v="${v//$'\r'/\\r}"
+  v="${v//$'\n'/\\n}"
+  printf '"%s"' "$v"
+}
 {
   echo "-- 由 install-user.sh 按 ohmylinux.toml 的 [desktop] 生成；改配置后重跑 ./install-user.sh"
   echo "return {"
@@ -161,9 +172,14 @@ fi
 
 if (( WANT_RIME )) && cfg_true input.rime_gram && [[ ! -f "$RIME_DIR/wanxiang-lts-zh-hans.gram" ]]; then
   echo "正在下载万象语言模型 wanxiang-lts-zh-hans.gram ..."
-  curl -fL --connect-timeout 15 -o "$RIME_DIR/wanxiang-lts-zh-hans.gram" \
-    "https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram" \
-    || echo "警告：下载万象语言模型失败" >&2
+  gram_part="$RIME_DIR/wanxiang-lts-zh-hans.gram.part"
+  if curl -fL --connect-timeout 15 -o "$gram_part" \
+    "https://github.com/amzxyz/RIME-LMDG/releases/download/LTS/wanxiang-lts-zh-hans.gram"; then
+    mv -f "$gram_part" "$RIME_DIR/wanxiang-lts-zh-hans.gram"
+  else
+    rm -f "$gram_part"
+    echo "警告：下载万象语言模型失败" >&2
+  fi
 fi
 
 mkdir -p "$CONF/fcitx5/conf"
@@ -176,12 +192,15 @@ fi
   && cp -a "$REPO/templates/config/fcitx5/config" "$CONF/fcitx5/config"
 
 if [[ ! -f "$CONF/fcitx5/profile" ]] || (( REFRESH_FCITX5 )); then
-  # fcitx5 退出时会把内存里的旧输入法组写回磁盘，改 profile 前必须先停掉
+  # fcitx5 退出时会把内存里的旧输入法组写回磁盘，改 profile 前必须先等它彻底退出
   was_running=0
-  if pgrep -x fcitx5 >/dev/null 2>&1; then
+  if pgrep -u "$UID" -x fcitx5 >/dev/null 2>&1; then
     was_running=1
-    fcitx5-remote -e >/dev/null 2>&1 || pkill -x fcitx5 || true
-    sleep 0.5
+    fcitx5-remote -e >/dev/null 2>&1 || pkill -u "$UID" -x fcitx5 || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      pgrep -u "$UID" -x fcitx5 >/dev/null 2>&1 || break
+      sleep 0.2
+    done
   fi
 
   has_wetypex=0

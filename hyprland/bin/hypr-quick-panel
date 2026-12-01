@@ -58,22 +58,32 @@ def wifi_state():
     radio = run(["nmcli", "radio", "wifi"]).strip() in ("enabled", "已启用")
     by_ssid = {}
     if radio:
-        known = set(l.split(":", 1)[0] for l in run(["nmcli", "-t", "-f", "NAME,TYPE", "con", "show"]).splitlines()
-                    if l.endswith(":802-11-wireless"))
+        known = set()
+        for l in run(["nmcli", "-t", "-f", "NAME,TYPE", "con", "show"]).splitlines():
+            p = re.split(r"(?<!\\):", l)
+            if len(p) >= 2 and p[-1] == "802-11-wireless":
+                known.add(p[0].replace("\\:", ":"))
         for line in run(["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"]).splitlines():
             parts = re.split(r"(?<!\\):", line)
             if len(parts) < 4 or not parts[1]:
                 continue
             ssid = parts[1].replace("\\:", ":")
-            cand = dict(ssid=ssid, active=parts[0] == "*", signal=int(parts[2] or 0),
+            try:
+                sig = int(parts[2] or 0)
+            except ValueError:
+                sig = 0
+            cand = dict(ssid=ssid, active=parts[0] == "*", signal=sig,
                         secure=bool(parts[3] and parts[3] != "--"), known=ssid in known)
             # 双频合一（2.4G/5G 同名 SSID）时优先保留已连接的那条，其次保留信号更强的
             prev = by_ssid.get(ssid)
             if prev is None or (cand["active"], cand["signal"]) > (prev["active"], prev["signal"]):
                 by_ssid[ssid] = cand
     nets = sorted(by_ssid.values(), key=lambda x: (not x["active"], -x["signal"]))
-    wired = [l.split(":")[1] for l in run(["nmcli", "-t", "-f", "TYPE,CONNECTION,STATE", "dev"]).splitlines()
-             if l.startswith("ethernet:") and l.endswith(":connected")]
+    wired = []
+    for l in run(["nmcli", "-t", "-f", "TYPE,CONNECTION,STATE", "dev"]).splitlines():
+        p = re.split(r"(?<!\\):", l)
+        if len(p) >= 3 and p[0] == "ethernet" and p[-1] == "connected":
+            wired.append(p[1].replace("\\:", ":"))
     return dict(radio=radio, nets=nets[:6], wired=wired)
 
 
@@ -84,7 +94,7 @@ def bt_state():
     if show:
         for line in run(["bluetoothctl", "devices", "Paired"], timeout=3).splitlines():
             parts = line.split(" ", 2)
-            if len(parts) < 3:
+            if len(parts) < 3 or parts[0] != "Device":
                 continue
             info = run(["bluetoothctl", "info", parts[1]], timeout=3)
             devs.append(dict(mac=parts[1], name=parts[2], connected="Connected: yes" in info,
@@ -95,7 +105,7 @@ def bt_state():
 def toggles_state():
     return dict(
         dnd=run(["swaync-client", "-D", "-sw"]).strip() == "true",
-        night=bool(run(["pidof", "hyprsunset"]).strip()),
+        night=bool(run(["pgrep", "-u", str(os.getuid()), "-x", "hyprsunset"]).strip()),
         awake="awake" in run([f"{BIN}/hypr-toggle-idle", "--status"]),
     )
 

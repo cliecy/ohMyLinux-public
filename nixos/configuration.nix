@@ -77,6 +77,8 @@ in
 
   services.openssh = {
     enable = f.ssh_server;
+    # 默认允许局域网访问；若只想通过 Tailscale / ZeroTier 连入，可在 /etc/ohmylinux/local.nix 中设 openFirewall = false
+    openFirewall = lib.mkDefault true;
     settings = {
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
@@ -84,7 +86,10 @@ in
     };
   };
 
-  services.tailscale.enable = f.tailscale;
+  services.tailscale = {
+    enable = f.tailscale;
+    openFirewall = f.tailscale;
+  };
   services.zerotierone = lib.mkIf (zerotierNetworks != [ ]) {
     enable = true;
     joinNetworks = zerotierNetworks;
@@ -119,8 +124,7 @@ in
 
   users.users.${username} = {
     isNormalUser = true;
-    uid = 1000;
-    # 默认 linger = false：桌面机上最后一个会话结束时 user@1000.service 随之退出，状态最干净。
+    # 默认 linger = false：桌面机上最后一个会话结束时 user@<uid>.service 随之退出，状态最干净。
     # 主要靠 SSH 用、要让 systemd-run --user 任务在全部会话断开后继续跑的机器，
     # 在 /etc/ohmylinux/host.nix 里写 linger = true;（session-switch 会显式停掉 user@ 再切会话，
     # 所以切 Gaming Mode / 桌面时这些后台任务会被一并结束）。
@@ -132,7 +136,6 @@ in
       "i2c"
       "video"
       "render"
-      "input"
     ]
     ++ lib.optional f.virtualisation "libvirtd";
   };
@@ -144,10 +147,8 @@ in
       "flakes"
     ];
     auto-optimise-store = true;
-    trusted-users = [
-      "root"
-      username
-    ];
+    # 不把普通用户放进 trusted-users（等价于免密 root）；日常重建统一走 sudo nixos-rebuild
+    trusted-users = [ "root" ];
   };
 
   nix.gc = {

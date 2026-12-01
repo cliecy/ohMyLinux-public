@@ -50,15 +50,26 @@ for_this_desktop() {
   [[ ";$only;" == *";$cur;"* ]]
 }
 
-set_hidden() {  # $1 文件 $2 true|false
-  if grep -q '^Hidden=' "$1"; then
-    sed -i "s/^Hidden=.*/Hidden=$2/" "$1"
-  else
-    sed -i "/^\[Desktop Entry\]/a Hidden=$2" "$1"
-  fi
-  if [[ "$2" == false ]]; then
-    sed -i 's/^X-GNOME-Autostart-enabled=false/X-GNOME-Autostart-enabled=true/' "$1"
-  fi
+set_hidden() {  # $1 文件 $2 true|false（仅修改 [Desktop Entry] 段）
+  local tmp
+  tmp="$(mktemp "$1.XXXXXX")"
+  awk -v val="$2" '
+    BEGIN { in_de=0; wrote=0 }
+    /^\[/ {
+      if (in_de && !wrote) { print "Hidden=" val; wrote=1 }
+      in_de = ($0 == "[Desktop Entry]")
+      print; next
+    }
+    in_de && /^Hidden=/ {
+      if (!wrote) { print "Hidden=" val; wrote=1 }
+      next
+    }
+    in_de && val == "false" && /^X-GNOME-Autostart-enabled=false$/ {
+      print "X-GNOME-Autostart-enabled=true"; next
+    }
+    { print }
+    END { if (in_de && !wrote) print "Hidden=" val }
+  ' "$1" > "$tmp" && mv "$tmp" "$1" || rm -f "$tmp"
 }
 
 run() {
@@ -70,10 +81,62 @@ run() {
     [[ -n "$tryexec" ]] && ! command -v "$tryexec" >/dev/null && continue
     exec=$(key "$f" Exec)
     [[ -n "$exec" ]] || continue
-    # 去掉 %u %f 之类的占位符
-    exec=$(sed -E 's/ ?%[a-zA-Z]//g' <<< "$exec")
     echo "启动 $(name_of "$f")：$exec"
-    setsid sh -c "$exec" >/dev/null 2>&1 < /dev/null &
+    # 按 Freedesktop Desktop Entry 规范拆解 Exec=，避免经 sh -c 解释 shell 元字符或破坏 %% 转义
+    python3 - "$exec" "$f" "$(name_of "$f")" <<'PY'
+import shlex, subprocess, sys
+raw, desktop_path, app_name = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    tokens = shlex.split(raw, posix=True)
+except ValueError:
+    sys.exit(0)
+argv = []
+for tok in tokens:
+    if tok in ("%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%v", "%m", "%i"):
+        continue
+    if tok == "%c":
+        argv.append(app_name)
+        continue
+    if tok == "%k":
+        argv.append(desktop_path)
+        continue
+    out = []
+    i = 0
+    while i < len(tok):
+        if tok[i] == "%" and i + 1 < len(tok):
+            nxt = tok[i + 1]
+            if nxt == "%":
+                out.append("%")
+                i += 2
+                continue
+            if nxt in "fFuUdDnNvmi":
+                i += 2
+                continue
+            if nxt == "c":
+                out.append(app_name)
+                i += 2
+                continue
+            if nxt == "k":
+                out.append(desktop_path)
+                i += 2
+                continue
+        out.append(tok[i])
+        i += 1
+    s = "".join(out)
+    if s or tok == "":
+        argv.append(s)
+if argv:
+    try:
+        subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
+PY
   done
 }
 

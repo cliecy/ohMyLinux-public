@@ -4,12 +4,22 @@
 #   ./extras/backup.sh [输出目录]
 # 刻意不备份：SSH 私钥、Token、KWallet 钱包、浏览器数据、缓存、50MB 的 Rime 上游词典。
 set -uo pipefail
+umask 077
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$HOME/ohmylinux-backup}"
-case "$OUT" in
-  "$REPO"|"$REPO"/*) echo "输出目录不能放在仓库里面：$OUT" >&2; exit 2 ;;
-esac
-rm -rf "$OUT"; mkdir -p "$OUT"/{system,packages,home,config}
+OUT="$(realpath -m "$OUT")"
+HOME_REAL="$(realpath -m "$HOME")"
+if [[ "$OUT" == "/" || "$OUT" == "$HOME_REAL" || "$OUT" == "$REPO" || "$OUT" == "$REPO"/* || "$REPO" == "$OUT"/* ]]; then
+  echo "不安全的输出目录：$OUT（不能是 /、家目录、仓库目录或其上下级目录）" >&2
+  exit 2
+fi
+if [[ -e "$OUT" && ! -f "$OUT/.ohmylinux-backup" && -n "$(ls -A "$OUT" 2>/dev/null)" ]]; then
+  echo "拒绝覆盖非空且非 ohMyLinux 备份的目录：$OUT" >&2
+  exit 2
+fi
+rm -rf "$OUT"
+mkdir -p "$OUT"/{system,packages,home,config} || exit 1
+touch "$OUT/.ohmylinux-backup"
 
 # --- 系统信息 ---
 {
@@ -48,17 +58,27 @@ for f in ~/.local/bin/*; do
   basename "$f"
 done | sort > "$OUT/packages/user-bins.txt"
 
-# --- 家目录与 ~/.config（挑小而无密钥的；指回本仓库的软链接不重复备份）---
+# --- 家目录与 ~/.config（只挑白名单内无密钥的配置；指回本仓库的软链接不重复备份）---
 for f in .bashrc .profile .vimrc .gitconfig; do
   [ -f ~/"$f" ] && cp -a ~/"$f" "$OUT/home/"
 done
-for d in btop fish ghostty alacritty kitty fcitx5 gtk-3.0 gtk-4.0 environment.d autostart; do
+for d in btop ghostty alacritty kitty fcitx5 gtk-3.0 gtk-4.0 environment.d autostart; do
   [ -e ~/.config/"$d" ] && cp -a ~/.config/"$d" "$OUT/config/"
 done
-for f in ~/.config/*rc ~/.config/kdeglobals ~/.config/mimeapps.list; do
-  [ -f "$f" ] && cp -a "$f" "$OUT/config/"
+# fish 目录排除含敏感环境变量的 fish_variables
+if [ -d ~/.config/fish ]; then
+  mkdir -p "$OUT/config/fish"
+  for f in ~/.config/fish/*; do
+    [ -e "$f" ] || continue
+    [[ "$(basename "$f")" == "fish_variables" ]] && continue
+    cp -a "$f" "$OUT/config/fish/"
+  done
+fi
+for rc_name in kwinrc kdeglobals plasmarc plasmashellrc kglobalshortcutsrc kcminputrc \
+               kscreenlockerrc dolphinrc konsolerc katerc breezerc kxkbrc \
+               powermanagementprofilesrc powerdevilrc mimeapps.list; do
+  [ -f ~/.config/"$rc_name" ] && cp -a ~/.config/"$rc_name" "$OUT/config/"
 done
-rm -f "$OUT/config/kwalletrc"
 # KDE rc 里的最近文件记录属于隐私噪音
 for rc in "$OUT"/config/*rc; do
   [ -f "$rc" ] || continue
@@ -73,12 +93,18 @@ if [ -d "$RIME" ]; then
     [ -f "$f" ] && cp -a "$f" "$OUT/rime/"
   done
   for d in "$RIME"/*.userdb "$RIME"/sync; do
-    [ -e "$d" ] && rsync -a --exclude='LOCK' --exclude='LOG*' "$d" "$OUT/rime/"
+    [ -e "$d" ] || continue
+    if command -v rsync >/dev/null 2>&1; then
+      rsync -a --exclude='LOCK' --exclude='LOG*' "$d" "$OUT/rime/"
+    else
+      cp -a "$d" "$OUT/rime/"
+    fi
   done
 fi
 
 # --- 安全兜底：删掉任何像密钥的文件 ---
-find "$OUT" \( -iname '*.pem' -o -iname '*.key' -o -iname 'id_*' -o -iname '*token*' -o -iname '*secret*' \
+find "$OUT" -type f \( -iname '*.pem' -o -iname '*.key' -o -iname 'id_*' -o -iname '*token*' -o -iname '*secret*' \
   -o -iname 'hosts.yml' -o -iname '*.kwl' \) -print -delete
 find "$OUT" -xtype l -delete
 echo "已备份到 $OUT（$(du -sh "$OUT" | cut -f1)）"
+echo "提示：备份包含 .bashrc/.profile/.gitconfig，如其中存有个人 Token 请妥善保管备份目录。"

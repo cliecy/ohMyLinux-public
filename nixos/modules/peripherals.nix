@@ -9,9 +9,9 @@ let
   f = settings.features;
 in
 {
-  # 所有机器：允许普通用户读取 Intel RAPL 能耗计数（btop / 功耗监控）
+  # 允许管理员组（wheel）读取 Intel RAPL 能耗计数（btop 功耗监控），避免对所有非特权/沙盒账户开放（CVE-2020-8694）
   services.udev.extraRules = ''
-    SUBSYSTEM=="powercap", KERNEL=="intel-rapl*", RUN+="${pkgs.coreutils}/bin/chmod a+r /sys/%p/energy_uj"
+    ACTION=="add|change", SUBSYSTEM=="powercap", KERNEL=="intel-rapl*", TEST=="energy_uj", RUN+="${pkgs.coreutils}/bin/chgrp wheel /sys%p/energy_uj", RUN+="${pkgs.coreutils}/bin/chmod 0440 /sys%p/energy_uj"
   ''
   + lib.optionalString f.wake_on_lan ''
     # 所有物理有线网卡（en* / eth*）自动开启局域网唤醒（Wake-on: g / MagicPacket）

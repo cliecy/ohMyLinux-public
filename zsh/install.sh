@@ -42,10 +42,11 @@ link() {  # 仓库文件 家目录文件；原来有普通文件就留个 .bak
 link "$REPO_DIR/zshrc"    "$HOME/.zshrc"
 link "$REPO_DIR/p10k.zsh" "$HOME/.p10k.zsh"
 
-CURRENT_SHELL="$(getent passwd "$USER" | cut -d: -f7)"
+ME="$(id -un)"
+CURRENT_SHELL="$(getent passwd "$ME" | cut -d: -f7)"
 if [[ "$(basename "$CURRENT_SHELL")" != "zsh" ]]; then
   if [[ -e /etc/NIXOS ]]; then
-    echo "提示：NixOS 登录 shell 由 nixos/configuration.nix 的 users.users.$USER.shell = pkgs.zsh 管理，执行 ohmylinux-rebuild 生效。"
+    echo "提示：NixOS 登录 shell 由 nixos/configuration.nix 的 users.users.$ME.shell = pkgs.zsh 管理，执行 ohmylinux-rebuild 生效。"
   else
     # 优先选在 /etc/shells 里登记过的系统 zsh（避免 Linuxbrew 的 zsh 被 chsh 拒绝）
     ZSH_BIN=""

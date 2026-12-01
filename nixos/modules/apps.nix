@@ -17,9 +17,9 @@ let
       到 https://search.nixos.org/packages 搜索正确的属性名。
     '') pkgs;
 
-  # 默认终端如果正好是 nixpkgs 里的包名，就一并装上
+  # 默认终端如果正好是 nixpkgs 里的包名，就一并装上（用 isDerivation 防护非包属性）
   terminal = settings.desktop.terminal or "";
-  terminalPkg = lib.optional (terminal != "" && pkgs ? ${terminal}) pkgs.${terminal};
+  terminalPkg = lib.optional (terminal != "" && lib.isDerivation (pkgs.${terminal} or null)) pkgs.${terminal};
 
   flatpaks = settings.packages.flatpak or [ ];
 in

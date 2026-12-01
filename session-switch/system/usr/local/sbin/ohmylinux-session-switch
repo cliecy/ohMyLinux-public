@@ -34,9 +34,9 @@ has_session_file() {
 active_unlocked_seat0_session() {
   local user="$1" uid sid u seat active state locked stype
   uid="$(id -u "$user")"
-  # 锁屏进程或锁屏标记文件存在时一律视为已锁屏
+  # 锁屏进程或锁屏标记文件存在时一律视为已锁屏（kscreenlocker_greet 超过 Linux 15 字符 comm 上限，需用 -f）
   pgrep -u "$uid" -x hyprlock >/dev/null 2>&1 && return 1
-  pgrep -u "$uid" -x kscreenlocker_greet >/dev/null 2>&1 && return 1
+  pgrep -u "$uid" -f '(^|/)kscreenlocker_greet($|[[:space:]])' >/dev/null 2>&1 && return 1
   [[ -e "/run/user/$uid/hypr-locked" ]] && return 1
 
   while read -r sid _ u seat _; do
@@ -72,14 +72,19 @@ has_new_seat0_graphical_session() {
 if [[ "${1:-}" == --run ]]; then
   target="$2" user="$3"
   session="$(session_file "$target")"
+  has_session_file "$target" || { echo "找不到会话文件 $session" >&2; exit 1; }
   uid="$(id -u "$user")"
+
+  exec 9>/run/ohmylinux-session-switch.lock
+  flock -n 9 || { echo "另一个会话切换正在进行中" >&2; exit 1; }
 
   old_sid="$(active_unlocked_seat0_session "$user")" || {
     echo "拒绝切换：用户 $user 在 seat0 上没有未锁屏的活跃图形会话" >&2
     exit 1
   }
 
-  # 出任何意外都要把登录界面拉回来，并且不留下自动登录配置
+  # 出任何意外（含 SIGTERM/SIGINT/SIGHUP）都要把登录界面拉回来，并且不留下自动登录配置
+  trap 'exit 1' INT TERM HUP
   trap 'rm -f "$ONESHOT" "$LEGACY_ONESHOT"; systemctl start display-manager.service' EXIT
 
   mkdir -p "$(dirname "$ONESHOT")"
@@ -139,7 +144,13 @@ if [[ $EUID -ne 0 ]]; then
   # NixOS：通过 D-Bus + Polkit 触发系统级模板服务（不受 Steam bwrap no_new_privs 限制）；
   # --no-ask-password：SSH 里 Polkit 不放行时别卡在密码提示上，直接走下面的 sudo -n
   systemctl start --no-block --no-ask-password "ohmylinux-session-switch@${target}.service" 2>/dev/null && exit 0
-  exec sudo -n "$0" "$target"
+  self_cmd="$0"
+  if [[ -x /run/current-system/sw/bin/ohmylinux-session-switch ]]; then
+    self_cmd=/run/current-system/sw/bin/ohmylinux-session-switch
+  elif [[ -x /usr/local/sbin/ohmylinux-session-switch ]]; then
+    self_cmd=/usr/local/sbin/ohmylinux-session-switch
+  fi
+  exec sudo -n "$self_cmd" "$target"
 fi
 
 user="${SUDO_USER:-}"

@@ -50,7 +50,7 @@ bind(M("CTRL + ALT + SHIFT + G"), "Switch to Steam Gaming Mode", exec(bin .. "hy
 bind(M("CTRL + ALT + SHIFT + H"), "Restart Hyprland cleanly", exec(bin .. "hypr-watchdog restart"))
 bind(M("CTRL + A"), "Autostart programs", exec(bin .. "hypr-autostart"))
 bind(M("K"), "Show key bindings", exec(bin .. "hypr-menu-keybinds"))
-bind(M("SHIFT + Space"), "Toggle top bar", exec("pkill -SIGUSR1 waybar"))
+bind(M("SHIFT + Space"), "Toggle top bar", exec("sh -c 'pkill -u \"$(id -u)\" -SIGUSR1 waybar'"))
 bind(M("CTRL + V"), "Clipboard history",
   exec([[sh -c 's=$(cliphist list | fuzzel --dmenu -p "clip ") && [ -n "$s" ] && printf "%s" "$s" | cliphist decode | wl-copy']]))
 bind(M("CTRL + L"), "Lock screen", exec("loginctl lock-session"))

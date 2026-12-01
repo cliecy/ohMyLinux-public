@@ -97,23 +97,25 @@ else
   (( MOVE_SRC )) && rm -f "$SRC_ABS"
 fi
 
-rm -rf "$DST"
-mv "$NEW" "$DST"
-
-# 查找主可执行文件
-EXEC_BIN=""
-for cand in "$DST/$SLUG" "$DST/$SLUG.AppImage" "$DST/${SLUG^}"; do
-  if [[ -f "$cand" && -x "$cand" ]]; then
-    EXEC_BIN="$cand"
+# 先在暂存目录中校验顶层可执行文件，确认结构正常后再替换旧目录，避免破坏原有可用版本
+EXEC_REL=""
+for cand in "$SLUG" "$SLUG.AppImage" "${SLUG^}"; do
+  if [[ -f "$NEW/$cand" && -x "$NEW/$cand" ]]; then
+    EXEC_REL="$cand"
     break
   fi
 done
-if [[ -z "$EXEC_BIN" ]]; then
-  EXEC_BIN="$(find "$DST" -maxdepth 1 -type f -executable \
+if [[ -z "$EXEC_REL" ]]; then
+  found_exec="$(find "$NEW" -maxdepth 1 -type f -executable \
     ! -name '*.so*' ! -name 'chrome-sandbox' ! -name 'chrome_crashpad_handler' \
     | head -n1 || true)"
+  [[ -n "$found_exec" ]] && EXEC_REL="${found_exec#"$NEW"/}"
 fi
-[[ -n "$EXEC_BIN" ]] || { echo "未在 $DST 顶层找到主可执行文件，请检查目录结构" >&2; exit 1; }
+[[ -n "$EXEC_REL" ]] || { echo "未在 $SRC_ABS 顶层找到主可执行文件，已保留旧版本" >&2; exit 1; }
+
+rm -rf "$DST"
+mv "$NEW" "$DST"
+EXEC_BIN="$DST/$EXEC_REL"
 
 # 解析元数据并提取图标（优先读取 Electron 的 resources/app.asar 与 app-update.yml）
 NAME="${SLUG^}"
@@ -160,10 +162,10 @@ try:
                 break
 except Exception:
     pass
-print("\t".join(x.replace("\t", " ").replace("\n", " ") for x in (name, wm, version, comment, has_icon)))
+print("\x1f".join(x.replace("\x1f", " ").replace("\t", " ").replace("\n", " ") for x in (name, wm, version, comment, has_icon)))
 PY
 )"
-  IFS=$'\t' read -r m_name m_wm m_ver m_comm m_icon <<< "$meta"
+  IFS=$'\x1f' read -r m_name m_wm m_ver m_comm m_icon <<< "$meta"
   [[ -n "$m_name" ]] && NAME="$m_name"
   [[ -n "$m_wm" ]] && WM_CLASS="$m_wm"
   [[ -n "$m_ver" ]] && VERSION="$m_ver"
@@ -180,28 +182,30 @@ if [[ "$ICON_VALUE" == "application-x-executable" ]]; then
   fi
 fi
 
-# NixOS 非 FHS 兼容：把解包目录内写死 #!/bin/bash 的内部脚本头改为 #!/usr/bin/env bash
+# NixOS 非 FHS 兼容：把解包目录内写死 #!/bin/bash 的内部文本脚本头改为 #!/usr/bin/env bash（-I 跳过二进制）
 if [[ -e /etc/NIXOS ]]; then
-  grep -rlZ '^#! */bin/bash' "$DST" 2>/dev/null \
+  grep -rIlZ '^#! */bin/bash' "$DST" 2>/dev/null \
     | xargs -0r sed -i '1s|^#! */bin/bash|#!/usr/bin/env bash|' || true
 fi
 
-# 生成跨 Kubuntu / NixOS 通用的命令入口
+# 生成跨 Kubuntu / NixOS 通用的命令入口（路径经 printf '%q' 转义，防止压缩包文件名注入 shell）
 # NixOS 下通过 steam-run 提供完整 FHS；若为带 chrome-sandbox 的绿色 Electron 包，
 # 在 steam-run (bwrap) 容器内需加 --no-sandbox 避免非 root SUID helper 校验失败。
+DST_Q="$(printf '%q' "$DST")"
+EXEC_Q="$(printf '%q' "$EXEC_BIN")"
 cat > "$BIN_DIR/$SLUG" <<EOF
 #!/usr/bin/env bash
 if [[ -e /etc/NIXOS ]]; then
   [[ -z "\${NIX_LD:-}" && -r /etc/set-environment ]] && . /etc/set-environment
   if command -v steam-run >/dev/null 2>&1; then
     extra_flags=()
-    if [[ -e "$DST/chrome-sandbox" ]]; then
+    if [[ -e $DST_Q/chrome-sandbox ]]; then
       extra_flags+=(--no-sandbox --ozone-platform-hint=auto)
     fi
-    exec steam-run "$EXEC_BIN" "\${extra_flags[@]}" "\$@"
+    exec steam-run $EXEC_Q "\${extra_flags[@]}" "\$@"
   fi
 fi
-exec "$EXEC_BIN" "\$@"
+exec $EXEC_Q "\$@"
 EOF
 chmod +x "$BIN_DIR/$SLUG"
 
@@ -223,8 +227,8 @@ command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$
 # 登记到 ~/.local/opt/manifest.tsv（extras/backup.sh 会备份它）
 MANIFEST="$OPT_ROOT/manifest.tsv"
 touch "$MANIFEST"
-tmp_m="$(mktemp)"
-{ grep -v "^${SLUG}	" "$MANIFEST" 2>/dev/null || true; printf '%s\t%s\t%s\t%s\n' "$SLUG" "$NAME" "$VERSION" "$UPDATE_URL"; } \
+tmp_m="$stage/manifest.tsv"
+{ awk -F'\t' -v s="$SLUG" '$1 != s' "$MANIFEST" 2>/dev/null || true; printf '%s\t%s\t%s\t%s\n' "$SLUG" "$NAME" "$VERSION" "$UPDATE_URL"; } \
   | sort -u > "$tmp_m"
 chmod 644 "$tmp_m"
 mv "$tmp_m" "$MANIFEST"

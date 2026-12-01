@@ -161,8 +161,11 @@ restart_hyprland() {
 # 弹通知问要不要重启；在后台等用户点，不挡住检查循环
 ASK_FILE="$STATE/ask-until"
 ask_restart() {
-  local reason="$1" tag="$2" now; now=$(date +%s)
-  [[ -f "$ASK_FILE" ]] && (( now < $(cat "$ASK_FILE") )) && return
+  local reason="$1" tag="$2" now ask_until; now=$(date +%s)
+  if [[ -f "$ASK_FILE" ]]; then
+    ask_until="$(cat "$ASK_FILE" 2>/dev/null || true)"
+    [[ "$ask_until" =~ ^[0-9]+$ ]] && (( now < ask_until )) && return
+  fi
   [[ -n "${ASK_PID:-}" ]] && kill -0 "$ASK_PID" 2>/dev/null && return
   echo $((now + ASK_COOLDOWN)) > "$ASK_FILE"
   say "询问是否重启：$reason"
@@ -247,8 +250,8 @@ case "${1:-}" in
   *) echo "用法：$0 [status|restart]" >&2; exit 2 ;;
 esac
 
-# 同一个 Hyprland 实例只跑一个看门狗
-exec 9>"$STATE/lock-${HYPRLAND_INSTANCE_SIGNATURE:-none}"
+# 同一个 Hyprland 实例只跑一个看门狗（锁文件放在 XDG_RUNTIME_DIR，重启后自动清理）
+exec 9>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr-watchdog-lock-${HYPRLAND_INSTANCE_SIGNATURE:-none}"
 flock -n 9 || exit 0
 
 say "启动，Hyprland 实例 ${HYPRLAND_INSTANCE_SIGNATURE:-?}"

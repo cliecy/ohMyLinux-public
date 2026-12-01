@@ -8,6 +8,9 @@
 
 OHMYLINUX_EXAMPLE="$REPO/ohmylinux.example.toml"
 OHMYLINUX_CONFIG="${OHMYLINUX_CONFIG:-$REPO/ohmylinux.toml}"
+if command -v realpath >/dev/null 2>&1; then
+  OHMYLINUX_CONFIG="$(realpath -m "$OHMYLINUX_CONFIG")"
+fi
 
 cfg_has_user_file() { [[ -f "$OHMYLINUX_CONFIG" ]]; }
 
@@ -42,20 +45,24 @@ elif v is not None:
     print(v)
 PY
   elif command -v nix >/dev/null 2>&1; then
-    local path_expr='[ ]' p
-    for p in ${key//./ }; do path_expr="${path_expr% ]} \"$p\" ]"; done
-    nix --extra-experimental-features nix-command eval --impure --raw --expr "
-      let
-        load = p: if p == \"\" then { } else builtins.fromTOML (builtins.readFile p);
-        merge = a: b: a // builtins.mapAttrs (k: v:
-          if builtins.isAttrs v && builtins.isAttrs (a.\${k} or null) then merge a.\${k} v else v) b;
-        cfg = merge (load \"$OHMYLINUX_EXAMPLE\") (load \"$user\");
-        v = builtins.foldl' (acc: k: if builtins.isAttrs acc && acc ? \${k} then acc.\${k} else null) cfg $path_expr;
-      in
-        if v == null then \"\"
-        else if builtins.isBool v then (if v then \"true\" else \"false\")
-        else if builtins.isList v then builtins.concatStringsSep \"\n\" (map toString v)
-        else toString v"
+    OHMYLINUX_EX="$OHMYLINUX_EXAMPLE" OHMYLINUX_USR="$user" OHMYLINUX_KEY="$key" \
+      nix --extra-experimental-features nix-command eval --impure --raw --expr '
+        let
+          ex = builtins.getEnv "OHMYLINUX_EX";
+          usr = builtins.getEnv "OHMYLINUX_USR";
+          key = builtins.getEnv "OHMYLINUX_KEY";
+          load = p: if p == "" then { } else builtins.fromTOML (builtins.readFile (/. + p));
+          merge = a: b: a // builtins.mapAttrs (k: v:
+            if builtins.isAttrs v && builtins.isAttrs (a.${k} or null) then merge a.${k} v else v) b;
+          cfg = merge (load ex) (load usr);
+          parts = builtins.filter builtins.isString (builtins.split "\\." key);
+          v = builtins.foldl'\'' (acc: k: if builtins.isAttrs acc && acc ? ${k} then acc.${k} else null) cfg parts;
+        in
+          if v == null then ""
+          else if builtins.isBool v then (if v then "true" else "false")
+          else if builtins.isList v then builtins.concatStringsSep "\n" (map toString v)
+          else toString v
+      '
     echo
   else
     echo "无法读取 $OHMYLINUX_CONFIG：需要 python3（≥3.11）或 nix" >&2
@@ -63,4 +70,11 @@ PY
   fi
 }
 
-cfg_true() { [[ "$(cfg_get "$1")" == "true" ]]; }
+cfg_true() {
+  local v
+  v="$(cfg_get "$1")" || return $?
+  [[ "$v" == "true" ]]
+}
+
+# 加载时立即校验配置语法，避免后续 cfg_true / 进程替换静默吞掉 TOML 解析错误
+cfg_get features.gaming >/dev/null || exit 1

@@ -11,8 +11,10 @@
 set -uo pipefail
 
 rescue() {
-  local cmds
-  cmds="$(hyprctl -j clients | jq -r --argjson mons "$(hyprctl -j monitors)" '
+  local mons clients cmds
+  mons="$(hyprctl -j monitors 2>/dev/null || echo '[]')"
+  clients="$(hyprctl -j clients 2>/dev/null || echo '[]')"
+  cmds="$(jq -r --argjson mons "$mons" '
     ($mons | map({key: (.id | tostring), value: .}) | from_entries) as $m
     | .[]
     | select(.mapped and .fullscreen == 0)
@@ -35,7 +37,7 @@ rescue() {
         "dispatch hl.dsp.window.float({ action = \"toggle\", window = \"address:\(.address)\" })"
         | ., .
       end
-  ')"
+  ' <<<"$clients")"
   [[ -n "$cmds" ]] || return 0
   hyprctl --batch "$(paste -sd';' <<<"$cmds")" >/dev/null
   echo "已拉回 $(sort -u <<<"$cmds" | wc -l) 个窗口"
@@ -46,8 +48,12 @@ if [[ "${1:-}" != --watch ]]; then
   exit
 fi
 
-sock="$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock"
-socat -U - "UNIX-CONNECT:$sock" | while read -r event; do
+run_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+sig="${HYPRLAND_INSTANCE_SIGNATURE:?未检测到 Hyprland 会话}"
+exec 8>"$run_dir/hypr-rescue-windows.watch-$sig"
+flock -n 8 || exit 0
+sock="$run_dir/hypr/$sig/.socket2.sock"
+socat -U - "UNIX-CONNECT:$sock" 8>&- | while read -r event; do
   case "$event" in
     configreloaded*|"monitoradded>>"*|"monitorremoved>>"*)
       sleep 1   # 等显示器排布稳定下来再检查

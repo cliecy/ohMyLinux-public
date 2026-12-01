@@ -22,6 +22,7 @@ SIDES=()
 
 init_monitors() {
   local mons_json
+  SIDES=()
   mons_json="$(hyprctl -j monitors all 2>/dev/null || echo '[]')"
 
   # 通用外接显示器自动发现（排除内建面板 eDP / LVDS / DSI）
@@ -88,10 +89,14 @@ target_args() {
   i2c=${i2c##*/i2c-}
   # NVIDIA 驱动的接口在 sysfs 里没有 ddc / i2c 链接：让 ddcutil 按 EDID 对一次，结果记到本次登录结束
   if [[ ! $i2c =~ ^[0-9]+$ && -n $name ]]; then
-    grep -qs "^$name " "$bus_cache" || ddcutil detect --brief 2>/dev/null | awk '
-      /I2C bus:/       { bus = $NF; sub(/.*i2c-/, "", bus) }
-      /DRM connector:/ { c = $NF; sub(/^card[0-9]+-/, "", c); if (bus != "") print c, bus; bus = "" }
-    ' > "$bus_cache"
+    if ! awk -v n="$name" '$1 == n { found=1; exit } END { exit !found }' "$bus_cache" 2>/dev/null; then
+      local tmp_bus
+      tmp_bus="$(mktemp "${bus_cache}.XXXXXX")"
+      ddcutil detect --brief 2>/dev/null | awk '
+        /I2C bus:/       { bus = $NF; sub(/.*i2c-/, "", bus) }
+        /DRM connector:/ { c = $NF; sub(/^card[0-9]+-/, "", c); if (bus != "") print c, bus; bus = "" }
+      ' > "$tmp_bus" && mv "$tmp_bus" "$bus_cache" || rm -f "$tmp_bus"
+    fi
     i2c=$(awk -v n="$name" '$1 == n { print $2; exit }' "$bus_cache" 2>/dev/null)
     [[ -e /dev/i2c-$i2c ]] || i2c=
   fi
@@ -109,7 +114,11 @@ ddc() { local s=$1; shift; ddcutil $(target_args "$s") --noverify "$@" 2>/dev/nu
 
 sides() { [[ $1 == both ]] && echo "${SIDES[*]}" || echo "$1"; }
 
-caps_key() { local k="${serial[$1]:--}"; [[ $k == - || -z $k ]] && k="${name_map[$1]}"; echo "${k// /_}"; }
+caps_key() {
+  local k="${serial[$1]:--}"
+  [[ $k == - || -z $k ]] && k="${name_map[$1]}"
+  printf '%s' "$k" | tr -cs 'A-Za-z0-9._-' '_'
+}
 
 # 接口类型决定「本机口」只可能是哪一类：HDMI 接口对 HDMI 口，DP 接口（含 USB-C 转出来的）对 DP / USB-C
 port_fits() {
@@ -138,16 +147,17 @@ probe() {
   [[ -n $h ]] && port_fits "$s" "$h" || h=$(default_home "$s")
   mkdir -p "$(dirname "$caps_file")"; touch "$caps_file"
   local tmp; tmp="$(mktemp "${caps_file}.XXXXXX")"
-  { grep -v "^$key " "$caps_file" || true; echo "$key $h $(IFS=,; echo "${found[*]}")"; } > "$tmp" && mv "$tmp" "$caps_file"
+  { awk -v k="$key" '$1 != k' "$caps_file" 2>/dev/null || true; echo "$key $h $(IFS=,; echo "${found[*]}")"; } > "$tmp" && mv "$tmp" "$caps_file"
 }
 
 load_caps() {
   local s=$1 key line
   key=$(caps_key "$s")
-  line=$(grep -m1 "^$key " "$caps_file" 2>/dev/null)
+  line=$(awk -v k="$key" '$1 == k { print; exit }' "$caps_file" 2>/dev/null)
   if [[ -z $line && ! -e "$run_dir/hypr-ddc-none-$key" ]] && ! hypr_disabled "$s"; then
-    # 第一次见到这台屏，而且它正显示着本机：探测一次（软关闭着的时候问不准，等它回来再说）
-    probe "$s" && line=$(grep -m1 "^$key " "$caps_file" 2>/dev/null)
+    # 第一次见到这台屏，而且它正显示着本机：持锁探测一次，避免并发踩踏 I2C 总线
+    ( exec 9>"$lockfile"; flock -w 8 9 && probe "$s" ) \
+      && line=$(awk -v k="$key" '$1 == k { print; exit }' "$caps_file" 2>/dev/null)
   fi
   if [[ -n $line ]]; then
     read -r _ home["$s"] ports["$s"] <<< "$line"
@@ -291,9 +301,9 @@ main() {
       for s in "${SIDES[@]}"; do
         last=$(awk -v s="$s" '$1 == s {print $2}' "$state" 2>/dev/null)
         hypr_disabled "$s" && dis=1 || dis=0
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
           "$s" "${serial[$s]}" "${home[$s]}" "$(target_args "$s")" "$dis" "${last:--}" "${model_map[$s]}" "${cn[$s]}" \
-          "${ports[$s]// /,}" "${ddc_ok[$s]:-1}"
+          "${ports[$s]// /,}" "${ddc_ok[$s]:-1}" "${desc_map[$s]:-${name_map[$s]}}"
       done ;;
     probe)
       local s

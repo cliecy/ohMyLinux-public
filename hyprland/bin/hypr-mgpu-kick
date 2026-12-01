@@ -75,12 +75,15 @@ kick() {
   altscale=$(awk -v s="$scale" -v aw="$aw" -v w="$w" 'BEGIN {
     v = s * aw / w; q = v * 4
     if (v >= 1 && q == int(q)) printf "%g", v; else print 1 }')
+  local name_q safe_name
+  name_q="$(jq -rn --arg s "$name" '$s | tojson')"
+  safe_name="${name//[^A-Za-z0-9._-]/_}"
   log "$name: ${w}x${h} -> $alt（缩放 $altscale）-> 按配置恢复"
-  hyprctl eval "hl.monitor({ output = \"$name\", mode = \"$alt\", position = \"${x}x${y}\", scale = \"$altscale\" })" >/dev/null
+  hyprctl eval "hl.monitor({ output = $name_q, mode = \"$alt\", position = \"${x}x${y}\", scale = \"$altscale\" })" >/dev/null
   sleep 1
   hyprctl reload >/dev/null
   sleep 1
-  date +%s > "$RUN/hypr-mgpu-kick.last-$name"
+  date +%s > "$RUN/hypr-mgpu-kick.last-$safe_name"
 }
 
 kick_locked() {
@@ -91,7 +94,8 @@ kick_locked() {
 }
 
 recently_kicked() {
-  local f="$RUN/hypr-mgpu-kick.last-$1" t
+  local safe_name="${1//[^A-Za-z0-9._-]/_}"
+  local f="$RUN/hypr-mgpu-kick.last-$safe_name" t
   [[ -r $f ]] || return 1
   t=$(cat "$f")
   [[ $t =~ ^[0-9]+$ ]] && (( $(date +%s) - t < COOLDOWN ))
@@ -110,7 +114,7 @@ case "${1:-}" in
     (( $(gpu_count) > 1 )) || exit 0
     exec 8>"$RUN/hypr-mgpu-kick.watch-${HYPRLAND_INSTANCE_SIGNATURE:-none}"
     flock -n 8 || exit 0
-    sock="$RUN/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock"
+    sock="$RUN/hypr/${HYPRLAND_INSTANCE_SIGNATURE:?未检测到 Hyprland 会话}/.socket2.sock"
     socat -U - "UNIX-CONNECT:$sock" 8>&- | while read -r event; do
       case "$event" in
         "monitoradded>>"*)

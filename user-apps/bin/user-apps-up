@@ -54,20 +54,24 @@ fi
 update_gh_bin() {
   local url="$1"; shift
   local d a b f
-  d="$(mktemp -d)"
+  d="$(mktemp -d "$tmpdir/gh.XXXXXX")"
   a="$d/$(basename "$url")"
-  curl -fsSL --connect-timeout 15 -o "$a" "$url" || { rm -rf "$d"; return 1; }
+  curl -fsSL --connect-timeout 15 --max-time 120 -o "$a" "$url" || return 1
   mkdir -p "$d/out"
   case "$a" in
-    *.zip)    unzip -q "$a" -d "$d/out" ;;
-    *.tar.gz) tar -xzf "$a" -C "$d/out" ;;
-    *.tar.xz) tar -xJf "$a" -C "$d/out" ;;
+    *.zip)    unzip -q "$a" -d "$d/out" || return 1 ;;
+    *.tar.gz) tar -xzf "$a" -C "$d/out" || return 1 ;;
+    *.tar.xz) tar -xJf "$a" -C "$d/out" || return 1 ;;
+    *)        echo "不支持的压缩格式: $a" >&2; return 1 ;;
   esac
   for b in "$@"; do
     f="$(find "$d/out" -type f -name "$b" | head -n1 || true)"
-    [[ -n "$f" ]] && install -m 755 "$f" "$HOME/.local/bin/$b"
+    if [[ -z "$f" ]]; then
+      echo "压缩包中未找到二进制: $b" >&2
+      return 1
+    fi
+    install -m 755 "$f" "$HOME/.local/bin/$b" || return 1
   done
-  rm -rf "$d"
 }
 if [[ "$(uname -m)" == "x86_64" ]]; then
   [[ -x "$HOME/.local/bin/yazi" && ! -L "$HOME/.local/bin/yazi" ]] \

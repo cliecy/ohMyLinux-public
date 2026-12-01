@@ -339,7 +339,8 @@ if [ -n "$STEAMCMD" ]; then
 fi
 
 # Start client application
-$CLIENTCMD
+client_rc=0
+$CLIENTCMD || client_rc=$?
 
 if [[ "$SECONDS" -lt "$short_session_duration" ]]; then
 	echo "${CLIENT} failed" >>"$short_session_tracker_file"
@@ -390,5 +391,8 @@ for job in $(jobs -p); do
 		# spew some debug about it
 		ps -p "$job" >&2
 	fi
-	kill -9 "$job"
+	kill -9 "$job" 2>/dev/null || true
 done
+
+rm -rf "${MANGOHUD_CONFIGFILE:-}" "${RADV_FORCE_VRS_CONFIG_FILE:-}" "${GAMESCOPE_LIMITER_FILE:-}" "${tmpdir:-}"
+exit "$client_rc"

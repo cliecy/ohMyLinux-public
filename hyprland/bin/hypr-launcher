@@ -1,7 +1,8 @@
 #!/bin/sh
 # App launcher: wofi (GTK, supports fcitx5 Chinese input) if installed, else fuzzel
+uid="$(id -u)"
 if command -v wofi >/dev/null; then
-  pkill -x wofi || exec wofi --show drun
+  pkill -u "$uid" -x wofi || exec wofi --show drun
 else
-  pkill -x fuzzel || exec fuzzel
+  pkill -u "$uid" -x fuzzel || exec fuzzel
 fi

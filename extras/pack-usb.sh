@@ -7,14 +7,19 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$REPO/dist}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+command -v xz >/dev/null 2>&1 || { echo "缺少 xz 命令，请先安装 xz-utils / xz" >&2; exit 1; }
 mkdir -p "$OUT"
 
 git clone --quiet --no-local --depth 1 "$REPO" "$TMP/ohMyLinux"
 ORIGIN_URL="$(git -C "$REPO" remote get-url origin 2>/dev/null || true)"
+# 剥离可能内嵌在 HTTPS URL 中的用户名或 Token（https://user:token@host/... -> https://host/...）
+if [[ "$ORIGIN_URL" =~ ^(https?://)[^/@]+@(.+)$ ]]; then
+  ORIGIN_URL="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+fi
 [[ -n "$ORIGIN_URL" ]] && git -C "$TMP/ohMyLinux" remote set-url origin "$ORIGIN_URL"
 git -C "$TMP/ohMyLinux" gc --prune=now --quiet
 for f in ohmylinux.toml ohmylinux.notes.md; do
-  [[ -f "$REPO/$f" ]] && cp -a "$REPO/$f" "$TMP/ohMyLinux/"
+  [[ -f "$REPO/$f" ]] && cp -L "$REPO/$f" "$TMP/ohMyLinux/"
 done
 
 tar -C "$TMP" -cf - ohMyLinux | xz -T0 -6 > "$OUT/ohMyLinux.tar.xz"

@@ -42,6 +42,5 @@ in
   hardware.cpu.amd.updateMicrocode = lib.mkDefault (cpuVendor == "amd");
   nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
 
-  # 需要挂额外数据盘时，在本机自己的 /etc/nixos/hardware-configuration.nix 里加 fileSystems 条目，
-  # 或在 /etc/ohmylinux/host.nix 覆盖 profile 时自己声明（查看 nixos/INSTALL.md）。
+  # 需要挂额外数据盘时，在本机自己的 /etc/nixos/hardware-configuration.nix 或 /etc/ohmylinux/local.nix 里加 fileSystems 条目（查看 nixos/INSTALL.md）。
 }

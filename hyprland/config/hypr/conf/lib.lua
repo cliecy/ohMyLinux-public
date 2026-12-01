@@ -87,7 +87,15 @@ local function parse_monitor(spec)
     if val == nil then
       return nil, "缺少 " .. key .. " 的值"
     end
-    rule[key] = NUMERIC[key] and tonumber(val) or val
+    if NUMERIC[key] then
+      local num = tonumber(val)
+      if num == nil then
+        return nil, key .. " 需要数值，收到 " .. tostring(val)
+      end
+      rule[key] = num
+    else
+      rule[key] = val
+    end
     i = i + 2
   end
   return rule
