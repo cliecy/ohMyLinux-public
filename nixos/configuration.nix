@@ -161,9 +161,20 @@ in
   };
 
   # 为 portable-install 安装在 ~/.local/opt/ 下的绿色桌面软件提供通用 FHS 运行环境
-  # 原版 steam-run 的 FHS 不含 nss/nspr，Electron 包（Antigravity 等）会报 libnspr4.so 找不到
+  # 原版 steam-run 的 FHS 不含 nss/nspr，Electron 包（Antigravity 等）会报 libnspr4.so 找不到；
+  # 26.11 的 Steam 又把 GTK3、atk/at-spi（at-spi2-core）、libXcomposite、libXtst 从 FHS 里删了，
+  # Electron 启动报 libatk-1.0.so.0 找不到，一并补回
   environment.systemPackages = [
-    (pkgs.steam.override { extraPkgs = p: [ p.nss p.nspr ]; }).run
+    (pkgs.steam.override {
+      extraPkgs = p: [
+        p.nss
+        p.nspr
+        p.at-spi2-core
+        p.gtk3
+        p.libxcomposite
+        p.libxtst
+      ];
+    }).run
   ]
   ++ lib.optional f.virtualisation pkgs.distrobox;
 
