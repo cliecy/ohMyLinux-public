@@ -113,9 +113,15 @@ function M.load_monitor_rules(path)
       else
         err = "只认 monitor= 行"
       end
+      -- hl.monitor 不认的字段会直接抛错；不接住的话 hyprland.lua 在这里就中断了，
+      -- 后面的输入、快捷键、自启动全都不加载
       if rule then
-        hl.monitor(rule)
-      else
+        local ok, e = pcall(hl.monitor, rule)
+        if not ok then
+          err = tostring(e)
+        end
+      end
+      if err then
         report(string.format("%s:%d: %s（%s）", path, n, err, raw))
       end
     end
