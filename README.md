@@ -58,6 +58,7 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 
 - [`hyprland/`](hyprland/README.md)：Hyprland（Lua 配置）、Waybar、Swaync、GTK3 弹出面板、快捷键脚本、看门狗。配置以软链接指回仓库，笔记本、单屏、多屏都能自适应。
 - [`zsh/`](zsh/README.md)：zsh + oh-my-zsh + powerlevel10k。
+- [`kde/`](kde/README.md)：KDE Plasma 6 的用户层配置：Fcitx 5 输入法、鼠标侧键在 KDE 里的功能、Plasma 启动时清掉 Hyprland 残留的环境变量；`./kde/install.sh --check` 自检。
 - [`session-switch/`](session-switch/README.md)：从 Hyprland 一键免密切换到 KDE Plasma 或 Steam 游戏模式。
 - [`gaming-mode/`](gaming-mode/README.md)：Steam 游戏模式登录会话（gamescope），对应 `features.gaming`。
 - [`mouse-buttons/`](mouse-buttons/README.md)：带侧键鼠标的通用映射（前侧键 Super+Tab，后侧键按住即 Super），自动识别鼠标，对应 `features.mouse_buttons`。

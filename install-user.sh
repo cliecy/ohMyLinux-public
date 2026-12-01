@@ -113,7 +113,7 @@ if [[ ! -e /etc/NIXOS ]] && command -v fc-list >/dev/null 2>&1; then
 fi
 
 echo
-echo "=== [6/8] 终端与桌面环境配置（alacritty / ghostty / btop / KDE Wayland 输入法）==="
+echo "=== [6/8] 终端与 KDE Plasma 配置（alacritty / ghostty / btop / kde/：输入法、鼠标侧键、会话环境）==="
 for d in alacritty ghostty btop; do
   [[ -d "$REPO/templates/config/$d" ]] || continue
   if [[ ! -e "$CONF/$d" ]]; then
@@ -123,34 +123,7 @@ for d in alacritty ghostty btop; do
   fi
 done
 
-if [[ -f "$REPO/templates/config/environment.d/90-fcitx5.conf" ]]; then
-  mkdir -p "$CONF/environment.d"
-  cp -a "$REPO/templates/config/environment.d/90-fcitx5.conf" "$CONF/environment.d/90-fcitx5.conf"
-fi
-
-# 精准写入 KDE Wayland 输入法（兼容 NixOS 非 FHS 路径 /run/current-system/sw/share/applications）
-fcitx_desktop="/usr/share/applications/org.fcitx.Fcitx5.desktop"
-if [[ -f /run/current-system/sw/share/applications/org.fcitx.Fcitx5.desktop ]] || [[ -e /etc/NIXOS ]]; then
-  fcitx_desktop="/run/current-system/sw/share/applications/org.fcitx.Fcitx5.desktop"
-fi
-if command -v kwriteconfig6 >/dev/null 2>&1; then
-  kwriteconfig6 --file kwinrc --group Wayland --key InputMethod "$fcitx_desktop"
-  echo "已设置 KDE Wayland 虚拟键盘为 Fcitx 5 ($fcitx_desktop)"
-elif [[ -d "$CONF" ]]; then
-  python3 - "$CONF/kwinrc" "$fcitx_desktop" <<'PY'
-import pathlib, re, sys
-p = pathlib.Path(sys.argv[1])
-desktop = sys.argv[2]
-text = p.read_text(encoding="utf-8") if p.exists() else ""
-if "org.fcitx.Fcitx5.desktop" not in text:
-    if "[Wayland]" not in text:
-        text = text.rstrip() + ("\n\n" if text.strip() else "") + f"[Wayland]\nInputMethod={desktop}\n"
-        p.write_text(text, encoding="utf-8")
-elif desktop not in text:
-    text = re.sub(r"^InputMethod=.*org\.fcitx\.Fcitx5\.desktop.*$", f"InputMethod={desktop}", text, flags=re.M)
-    p.write_text(text, encoding="utf-8")
-PY
-fi
+./kde/install.sh
 
 echo
 echo "=== [7/8] 输入法配置（fcitx5，按 ohmylinux.toml 的 [input]）==="

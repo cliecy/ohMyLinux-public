@@ -2,10 +2,10 @@
 
 推荐用带两个侧键的鼠标。开启后，侧键在 Hyprland、KDE 和游戏模式里都一样生效：
 
-| 侧键 | 按键码 | 映射成 |
-|---|---|---|
-| 前侧键 | `BTN_EXTRA` | Super+Tab（Hyprland 里切到下一个非空工作区） |
-| 后侧键 | `BTN_SIDE` | 按住就等于按住 Super（比如按住再用左键拖窗口，或配合其他键用快捷键） |
+| 侧键 | 按键码 | 映射成 | Hyprland 里 | KDE 里（`kde/install.sh` 配置） |
+|---|---|---|---|---|
+| 前侧键 | `BTN_EXTRA` | Super+Tab | 切到下一个非空工作区 | 桌面总览（再按一次关掉） |
+| 后侧键 | `BTN_SIDE` | 按住就等于按住 Super | 按住 + 左键拖动窗口，或配合其他键用快捷键 | 按住 + 左键拖动 = 移动窗口，按住 + 右键拖动 = 调整大小，单按 = 应用启动器 |
 
 不限鼠标型号：`install.sh` 会从 `/proc/bus/input/devices` 里找出当前接着的、同时有这两个侧键的鼠标，把它们的 ID 写进 `/etc/keyd/ohmylinux-side-buttons.conf`，再交给 [keyd](https://github.com/rvaiya/keyd) 在系统层面改键。
 
