@@ -126,7 +126,7 @@ Hyprland 本身不读这个目录，所以登录时由 `hypr-autostart run` 启�
   - Hyprland 已经卡死时发不了关窗口请求，就对上一轮记下的窗口进程直接发 SIGTERM，同样等 10 秒。
 - 不会用 `hyprctl reload`：它修不了这类问题，还会冲掉单屏模式之类的临时状态。
 - 手动重启：Super+Ctrl+Alt+Shift+H，或在终端运行 `hypr-watchdog restart`。`hypr-watchdog status` 打印当前各项指标。
-- 每次重启或询问前，都会把 Hyprland 日志复制到 `~/.local/state/hypr-watchdog/`（只留最近 10 份）。原日志在内存盘里，重启就没了。看门狗自己的记录在同目录的 `watchdog.log`。
+- 每次重启或询问前，都会把 Hyprland 日志的最后 20MB 压缩存到 `~/.local/state/hypr-watchdog/hyprland-*.log.gz`（只留最近 10 份，用 `zless` / `zgrep` 看）。只存末尾是因为出事时日志可能被刷到几个 GB。原日志在内存盘里，重启就没了。看门狗自己的记录在同目录的 `watchdog.log`。
 
 ## 备注
 

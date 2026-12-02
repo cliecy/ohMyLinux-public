@@ -88,6 +88,10 @@ done
 # --- Rime：个人配置、短语与词频（不含上游词典）---
 RIME=~/.local/share/fcitx5/rime
 if [ -d "$RIME" ]; then
+  # NixOS 上进程名是 .fcitx5-wrapped
+  if pgrep -x 'fcitx5|\.fcitx5-wrapped' >/dev/null 2>&1; then
+    echo "提示：fcitx5 正在运行，Rime *.userdb 为热拷贝；如需确保 LevelDB 完全一致请先退出 fcitx5 后重跑" >&2
+  fi
   mkdir -p "$OUT/rime"
   for f in "$RIME"/*.custom.yaml "$RIME"/custom_phrase*.txt "$RIME"/user.yaml; do
     [ -f "$f" ] && cp -a "$f" "$OUT/rime/"

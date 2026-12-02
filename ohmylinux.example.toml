@@ -42,7 +42,7 @@ virtualisation = false    # Podman + libvirt / virt-manager
 
 [packages]
 # 额外安装的软件，全部可选。仓库本身不预装任何第三方应用。
-# nix：nixpkgs 属性名，如 "firefox"、"vscode-fhs"、"kdePackages.kate"（仅 NixOS）
+# nix：nixpkgs 属性名，如 "firefox"、"vscode-fhs"、"kdePackages.kate"（仅 NixOS）；写 "zoom-us" 会自动改用 NixOS 的 programs.zoom-us 模块装（带屏幕共享的门户后端）
 # apt：Ubuntu 软件源里的包名，源里找不到的会自动跳过（仅 Kubuntu）
 # flatpak：Flathub 应用 ID，如 "org.zotero.Zotero"（两个系统都支持；非空才会启用 Flatpak）
 nix = []

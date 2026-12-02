@@ -5,7 +5,7 @@
 #      侧键本身由 keyd 改成 Super+Tab / Super，见 mouse-buttons/）
 #        前侧键 Super+Tab → 桌面总览（再按一次关掉）；不再兼任「遍历窗口」，那个留给 Alt+Tab
 #        后侧键 = 按住 Super → 按住 + 左键拖动 = 移动窗口，按住 + 右键拖动 = 调整大小，单按 = 应用启动器
-#   3. Plasma 启动时清掉 Hyprland 留在 systemd 用户环境里的变量（见 plasma-env/ 里的说明）
+#   3. Plasma 启动时清掉 Hyprland 留在 systemd 用户环境里的变量和门户服务（见 plasma-env/ 里的说明）
 #   ./kde/install.sh          写入（KDE 正在运行时立即生效）
 #   ./kde/install.sh --check  只检查，不改任何东西；有问题时退出码为 1
 set -euo pipefail

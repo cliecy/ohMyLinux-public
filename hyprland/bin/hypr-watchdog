@@ -40,6 +40,8 @@ say() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 # NixOS 上 Hyprland 被包了一层，进程名是 .Hyprland-wrapped（内核只留前 15 个字符）；
 # 只认 Hyprland 的话看门狗启动一分钟后就以为它退出了，自己结束
 hypr_pid() { pgrep -u "$(id -u)" -x 'Hyprland|\.Hyprland-wrapp' | head -1; }
+# fcitx5 同理是 .fcitx5-wrapped；只认 fcitx5 的话每轮都判定它没了，冷却一到就重启一次
+FCITX_COMM='fcitx5|\.fcitx5-wrapped'
 
 is_locked() {
   [[ -e "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr-locked" ]] && return 0
@@ -84,11 +86,13 @@ check_and_record_auto_restart() {
 
 save_log() {
   local dst
-  dst="$STATE/hyprland-$(date +%Y%m%d-%H%M%S)-$1.log"
-  [[ -f "$HLOG" ]] && cp "$HLOG" "$dst" && say "已保存 Hyprland 日志到 $dst"
-  # 只留最近 10 份
-  find "$STATE" -maxdepth 1 -name 'hyprland-*.log' -printf '%T@\t%p\n' 2>/dev/null \
-    | sort -rn | tail -n +11 | cut -f2- | xargs -r rm -f
+  dst="$STATE/hyprland-$(date +%Y%m%d-%H%M%S)-$1.log.gz"
+  # 只存最后 20MB 并压缩：出事时日志可能被刷到几个 GB，整份拷会占满磁盘；
+  # 刷屏的内容高度重复，20MB 压完通常不到 1MB。用 zless / zgrep 看
+  [[ -f "$HLOG" ]] && tail -c 20M "$HLOG" | gzip > "$dst" && say "已保存 Hyprland 日志末尾到 $dst"
+  # 只留最近 10 份（.log 是以前整份拷的）
+  find "$STATE" -maxdepth 1 -name 'hyprland-*.log*' -printf '%T@\t%p\n' 2>/dev/null \
+    | sort -rn | tail -n +11 | cut -f2- | xargs -d '\n' -r rm -f
 }
 
 alive() { local p n=0; for p in "$@"; do kill -0 "$p" 2>/dev/null && n=$((n + 1)); done; echo "$n"; }
@@ -106,7 +110,13 @@ graceful_close() {
       "Hyprland ${GRACE} 秒后重启" "正在请所有窗口关闭，有没保存的内容现在保存。"
     mapfile -t addrs < <(timeout 3 hyprctl clients -j | jq -r '.[].address')
     mapfile -t pids < <(timeout 3 hyprctl clients -j | jq -r '.[] | select(.pid > 0) | .pid' | sort -u)
-    for p in "${addrs[@]}"; do timeout 2 hyprctl dispatch "hl.dsp.window.close({ window = \"address:$p\" })" >/dev/null 2>&1; done
+    if (( ${#addrs[@]} > 0 )); then
+      local batch=""
+      for p in "${addrs[@]}"; do
+        batch+="${batch:+; }dispatch hl.dsp.window.close({ window = \"address:$p\" })"
+      done
+      timeout 3 hyprctl --batch "$batch" >/dev/null 2>&1 || true
+    fi
   else
     hung=1
     [[ -f "$PIDS_FILE" ]] && mapfile -t pids < "$PIDS_FILE"
@@ -191,14 +201,14 @@ x11_ok() {
 }
 
 fcitx_ok() {
-  pgrep -u "$(id -u)" -x fcitx5 >/dev/null || return 1
+  pgrep -u "$(id -u)" -x "$FCITX_COMM" >/dev/null || return 1
   local s; s=$(timeout 3 fcitx5-remote 2>/dev/null)
   [[ "$s" =~ ^[0-2]$ ]]
 }
 
 restart_fcitx() {
   say "重启 fcitx5"
-  pkill -9 -u "$(id -u)" -x fcitx5
+  pkill -9 -u "$(id -u)" -x "$FCITX_COMM"
   sleep 1
   setsid fcitx5 -d --replace >/dev/null 2>&1 < /dev/null 9>&-
   notify-send -a hypr-watchdog -h boolean:SWAYNC_BYPASS_DND:true "输入法已重启" "fcitx5 没有响应，看门狗把它重启了。"

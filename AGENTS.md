@@ -78,5 +78,6 @@ ohMyLinux 是一套 Hyprland + KDE Plasma 6 双桌面共存的配置，支持 **
 - `~/.config/{hypr,waybar,swaync,fuzzel,wofi}`、`~/.local/bin/hypr-*`、`~/.zshrc`、`~/.p10k.zsh` 都是指向本仓库的软链接，直接编辑仓库里对应的文件即可。
 - 自带自动更新的 CLI 和绿色软件不要塞进 nixpkgs 或 apt，用 `portable-install` 装进 `~/.local/opt/`，用 `user-apps-up` 升级（见 `user-apps/README.md`）。
 - **KDE 用户层配置统一走 `kde/install.sh`**（输入法、鼠标侧键在 KDE 里的功能、Plasma 启动时清掉 Hyprland 残留的环境变量）：要固定的 KDE 设置用 `kwriteconfig6` / kglobalaccel D-Bus 加到这里，并在 `--check` 里加对应检查；改完运行 `./kde/install.sh --check`。不要整份拷贝 KDE 的 rc 文件。
+- **屏幕共享（xdg-desktop-portal / PipeWire）相关的修补统一记在 `screen-share/`**（README 里有各环节和对应文件的对照表）；改了门户配置、PipeWire 或会话切换逻辑后跑 `./screen-share/install.sh --check`。
 - `fcitx5` 运行时不要直接改 `~/.config/fcitx5/profile`，它退出时会把旧内容写回去。要改就运行 `./install-user.sh --refresh-fcitx5`。
 - 提交前运行 `./check.sh`。

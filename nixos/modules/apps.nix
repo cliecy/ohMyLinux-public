@@ -22,6 +22,8 @@ let
   terminalPkg = lib.optional (terminal != "" && lib.isDerivation (pkgs.${terminal} or null)) pkgs.${terminal};
 
   flatpaks = settings.packages.flatpak or [ ];
+  # packages.nix 里写 "zoom-us" 时不直接装包，改走 programs.zoom-us 模块（见下）
+  wantsZoomUs = builtins.elem "zoom-us" (settings.packages.nix or [ ]);
 in
 {
   programs.direnv = {
@@ -43,6 +45,11 @@ in
     };
   };
 
+  # packages.nix 里写 "zoom-us" 的用户由模块装而不是直接装 pkgs.zoom-us：模块会按本机启用的
+  # 桌面（Plasma 6、Hyprland）把对应的 xdg-desktop-portal 后端放进 Zoom 的 FHS 环境，Wayland 下
+  # 共享屏幕要靠它们（见 screen-share/README.md），直接装的 Zoom 判断不了能否用 PipeWire 共享
+  programs.zoom-us.enable = wantsZoomUs;
+
   environment.systemPackages =
     (with pkgs; [
       # 本仓库脚本与快捷键用到的命令（Super+Shift+T 开 btop、Super+Shift+G 开 lazygit、zsh 配置里的 fzf / zoxide）
@@ -62,5 +69,5 @@ in
       usbutils
     ])
     ++ terminalPkg
-    ++ map resolve (settings.packages.nix or [ ]);
+    ++ map resolve (builtins.filter (n: n != "zoom-us") (settings.packages.nix or [ ]));
 }

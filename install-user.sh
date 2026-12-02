@@ -124,7 +124,7 @@ if [[ ! -e /etc/NIXOS ]] && command -v fc-list >/dev/null 2>&1; then
 fi
 
 echo
-echo "=== [6/8] 终端与 KDE Plasma 配置（alacritty / ghostty / btop / kde/：输入法、鼠标侧键、会话环境）==="
+echo "=== [6/8] 终端、KDE Plasma 与屏幕共享配置（alacritty / ghostty / btop / kde/：输入法、鼠标侧键、会话环境 / screen-share/）==="
 for d in alacritty ghostty btop; do
   [[ -d "$REPO/templates/config/$d" ]] || continue
   if [[ ! -e "$CONF/$d" ]]; then
@@ -135,6 +135,7 @@ for d in alacritty ghostty btop; do
 done
 
 ./kde/install.sh
+./screen-share/install.sh
 
 echo
 echo "=== [7/8] 输入法配置（fcitx5，按 ohmylinux.toml 的 [input]）==="
@@ -194,11 +195,12 @@ fi
 if [[ ! -f "$CONF/fcitx5/profile" ]] || (( REFRESH_FCITX5 )); then
   # fcitx5 退出时会把内存里的旧输入法组写回磁盘，改 profile 前必须先等它彻底退出
   was_running=0
-  if pgrep -u "$UID" -x fcitx5 >/dev/null 2>&1; then
+  # NixOS 上进程名是 .fcitx5-wrapped
+  if pgrep -u "$UID" -x 'fcitx5|\.fcitx5-wrapped' >/dev/null 2>&1; then
     was_running=1
-    fcitx5-remote -e >/dev/null 2>&1 || pkill -u "$UID" -x fcitx5 || true
+    fcitx5-remote -e >/dev/null 2>&1 || pkill -u "$UID" -x 'fcitx5|\.fcitx5-wrapped' || true
     for _ in 1 2 3 4 5 6 7 8 9 10; do
-      pgrep -u "$UID" -x fcitx5 >/dev/null 2>&1 || break
+      pgrep -u "$UID" -x 'fcitx5|\.fcitx5-wrapped' >/dev/null 2>&1 || break
       sleep 0.2
     done
   fi
