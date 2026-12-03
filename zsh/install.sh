@@ -2,6 +2,12 @@
 # 装 zsh + oh-my-zsh + powerlevel10k + 两个常用插件，把配置软链接回仓库，并把登录 shell 换成 zsh。
 # 重复跑没关系：已经装过的就 git pull 更新。
 set -euo pipefail
+[[ $# -le 1 ]] || exit 2
+case "${1:-}" in
+  -h|--help) echo "用法：zsh/install.sh "; exit 0 ;;
+  "") ;;
+  *) echo "用法：zsh/install.sh " >&2; exit 2 ;;
+esac
 [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0（不要加 sudo），否则会改写 /root/.zshrc" >&2; exit 1; }
 cd "$(dirname "$0")"
 REPO_DIR=$PWD

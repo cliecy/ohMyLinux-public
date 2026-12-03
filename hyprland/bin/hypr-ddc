@@ -23,7 +23,8 @@ SIDES=()
 init_monitors() {
   local mons_json
   SIDES=()
-  mons_json="$(hyprctl -j monitors all 2>/dev/null || echo '[]')"
+  mons_json="$(hyprctl -j monitors all)" || exit 1
+  jq -e 'type == "array"' >/dev/null <<<"$mons_json" || exit 1
 
   # 通用外接显示器自动发现（排除内建面板 eDP / LVDS / DSI）
   mapfile -t rows < <(
@@ -66,7 +67,7 @@ bus_cache="$run_dir/hypr-ddc-buses"            # 每行：接口名 I2C 总线�
 
 note() { notify-send -t 2000 -h string:x-canonical-private-synchronous:hypr-ddc "显示器" "$1"; }
 
-with_ddc_lock() {
+with_ddc_lock() (
   local mode="$1"; shift
   exec 9>"$lockfile"
   if [[ "$mode" == "nonblock" ]]; then
@@ -75,7 +76,7 @@ with_ddc_lock() {
     flock -w 8 9 || { note "显示器正忙，请稍后再试"; exit 1; }
   fi
   "$@"
-}
+)
 
 target_args() {
   local s="$1" name="${name_map[$1]:-}" dir i2c=
@@ -137,7 +138,15 @@ probe() {
   cur=$(ddc "$s" getvcp 60 --terse | awk '$1 == "VCP" && $3 == "SNC" { sub(/^x/, "", $4); print tolower($4) }')
   if [[ -z $cur ]]; then
     # 读亮度再确认一次：有的屏不报输入源但别的能用
-    [[ -n $(getvcp "$s" 10) ]] || { : > "$run_dir/hypr-ddc-none-$key"; return 1; }
+    if [[ -z $(getvcp "$s" 10) ]]; then
+      : > "$run_dir/hypr-ddc-none-$key"
+      if [[ -f "$caps_file" ]]; then
+        local rest
+        rest="$(mktemp "${caps_file}.XXXXXX")"
+        awk -v k="$key" '$1 != k' "$caps_file" > "$rest" && mv "$rest" "$caps_file"
+      fi
+      return 1
+    fi
   fi
   rm -f "$run_dir/hypr-ddc-none-$key"
   list=$(ddc "$s" capabilities --terse | grep -oiE '[( ]60\([^)]*\)' | head -1 | sed -E 's/^.60\(//; s/\)$//')
@@ -150,21 +159,34 @@ probe() {
   { awk -v k="$key" '$1 != k' "$caps_file" 2>/dev/null || true; echo "$key $h $(IFS=,; echo "${found[*]}")"; } > "$tmp" && mv "$tmp" "$caps_file"
 }
 
+negative_cached() {
+  local stamp
+  stamp=$(stat -c %Y "$run_dir/hypr-ddc-none-$1" 2>/dev/null) || return 1
+  (( $(date +%s) - stamp < 30 ))
+}
+
 load_caps() {
   local s=$1 key line
   key=$(caps_key "$s")
   line=$(awk -v k="$key" '$1 == k { print; exit }' "$caps_file" 2>/dev/null)
-  if [[ -z $line && ! -e "$run_dir/hypr-ddc-none-$key" ]] && ! hypr_disabled "$s"; then
-    # 第一次见到这台屏，而且它正显示着本机：持锁探测一次，避免并发踩踏 I2C 总线
-    ( exec 9>"$lockfile"; flock -w 8 9 && probe "$s" ) \
-      && line=$(awk -v k="$key" '$1 == k { print; exit }' "$caps_file" 2>/dev/null)
+  if [[ -z $line ]] && ! negative_cached "$key" && ! hypr_disabled "$s"; then
+    # 第一次见到这台屏，而且它正显示着本机：在持锁保护下探测一次，防并发 I2C 冲突
+    (
+      exec 9>"$lockfile"
+      flock -w 8 9 || exit 1
+      # 拿到锁后再检查一次，避免被并发进程重复探测
+      if awk -v k="$key" '$1 == k { f=1; exit } END { exit !f }' "$caps_file" 2>/dev/null || negative_cached "$key"; then
+        exit 0
+      fi
+      probe "$s"
+    ) && line=$(awk -v k="$key" '$1 == k { print; exit }' "$caps_file" 2>/dev/null)
   fi
   if [[ -n $line ]]; then
     read -r _ home["$s"] ports["$s"] <<< "$line"
     ports[$s]=${ports[$s]//,/ }; ddc_ok[$s]=1
   else
     home[$s]=$(default_home "$s"); ports[$s]="hdmi1 hdmi2 dp usbc"
-    [[ -e "$run_dir/hypr-ddc-none-$key" ]] && ddc_ok[$s]=0 || ddc_ok[$s]=1
+    negative_cached "$key" && ddc_ok[$s]=0 || ddc_ok[$s]=1
   fi
 }
 

@@ -3,6 +3,12 @@
 #   ./install.sh             安装
 #   ./install.sh --uninstall 卸载
 set -euo pipefail
+[[ $# -le 1 ]] || exit 2
+case "${1:-}" in
+  -h|--help) echo "用法：session-switch/install.sh --uninstall"; exit 0 ;;
+  ""|--uninstall) ;;
+  *) echo "用法：session-switch/install.sh --uninstall" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 
 if [[ -e /etc/NIXOS ]]; then

@@ -32,7 +32,11 @@ STATE="${XDG_STATE_HOME:-$HOME/.local/state}/hypr-watchdog"
 mkdir -p "$STATE"
 LOG="$STATE/watchdog.log"
 HLOG="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.log"
-PIDS_FILE="$STATE/client-pids"   # 每轮记下窗口进程，Hyprland 卡死后还能对它们发 SIGTERM
+INSTANCE="${HYPRLAND_INSTANCE_SIGNATURE:-}"
+PIDS_FILE="${HLOG%/*}/watchdog-client-pids"
+PID_HELPER="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/watchdog-pids.py"
+PIDS_ENABLED=0
+[[ -n "$INSTANCE" && "$INSTANCE" != */* && -d "${HLOG%/*}" ]] && PIDS_ENABLED=1
 LOOP_FILE="$STATE/auto-restarts" # 记录自动重启时间戳，防死循环
 
 say() { echo "$(date '+%F %T') $*" >> "$LOG"; }
@@ -103,13 +107,13 @@ alive() { local p n=0; for p in "$@"; do kill -0 "$p" 2>/dev/null && n=$((n + 1)
 #   GRACE 秒：不再等，session-switch 结束整个会话，还赖着的最后被 SIGKILL
 # Hyprland 已经卡死时发不了关窗口请求，就直接对上次记下的窗口进程发 SIGTERM，同样等 GRACE 秒。
 graceful_close() {
-  local addrs=() pids=() p keep=() hp t hung=0
+  local addrs=() pids=() p records=() hp t hung=0
   hp=$(hypr_pid)
   if timeout 3 hyprctl version >/dev/null 2>&1; then
     notify-send -u critical -a hypr-watchdog -h boolean:SWAYNC_BYPASS_DND:true -t $((GRACE * 1000)) \
       "Hyprland ${GRACE} 秒后重启" "正在请所有窗口关闭，有没保存的内容现在保存。"
     mapfile -t addrs < <(timeout 3 hyprctl clients -j | jq -r '.[].address')
-    mapfile -t pids < <(timeout 3 hyprctl clients -j | jq -r '.[] | select(.pid > 0) | .pid' | sort -u)
+    mapfile -t records < <(timeout 3 hyprctl clients -j | jq -r '.[].pid' | python3 "$PID_HELPER" capture "$hp" "$$")
     if (( ${#addrs[@]} > 0 )); then
       local batch=""
       for p in "${addrs[@]}"; do
@@ -119,22 +123,19 @@ graceful_close() {
     fi
   else
     hung=1
-    [[ -f "$PIDS_FILE" ]] && mapfile -t pids < "$PIDS_FILE"
+    (( PIDS_ENABLED )) && [[ -f "$PIDS_FILE" ]] && mapfile -t records < "$PIDS_FILE"
   fi
   # 先过滤：只动自己的、还活着的、正整数、且不是 Hyprland 和看门狗本身的进程
-  for p in "${pids[@]}"; do
-    [[ "$p" =~ ^[1-9][0-9]*$ && "$p" != "$hp" && "$p" != "$$" && "$p" != "${BASHPID:-$$}" && -O "/proc/$p" ]] && keep+=("$p")
-  done
-  pids=("${keep[@]}")
+  for p in "${records[@]}"; do pids+=("${p%% *}"); done
   if (( hung && ${#pids[@]} > 0 )); then
-    kill -TERM "${pids[@]}" 2>/dev/null
+    printf '%s\n' "${records[@]}" | python3 "$PID_HELPER" signal "$hp" "$$"
   fi
   say "温和关闭：请 ${#addrs[@]} 个窗口关闭，涉及 ${#pids[@]} 个进程，最多等 ${GRACE} 秒"
   for ((t = 0; t < GRACE; t++)); do
     (( $(alive "${pids[@]}") == 0 )) && break
     if (( !hung && t == GRACE - 4 && ${#pids[@]} > 0 )); then
       say "还剩 $(alive "${pids[@]}") 个进程没退，发 SIGTERM"
-      kill -TERM "${pids[@]}" 2>/dev/null
+      printf '%s\n' "${records[@]}" | python3 "$PID_HELPER" signal "$hp" "$$"
     fi
     sleep 1 9>&-
   done
@@ -195,7 +196,7 @@ ask_restart() {
 x11_ok() {
   [[ -n "${DISPLAY:-}" ]] || return 0
   local d="${DISPLAY#:}"; d="${d%%.*}"
-  [[ -S "/tmp/.X11-unix/X$d" ]] || return 0
+  [[ -S "/tmp/.X11-unix/X$d" ]] || return 1
   command -v xdpyinfo >/dev/null 2>&1 || return 0
   timeout 5 xdpyinfo >/dev/null 2>&1
 }
@@ -228,7 +229,14 @@ sample_main_cpu() {
   cpu_prev=$t cpu_prev_t=$now
 }
 
-egl_count() { local n; n=$(grep -c eglDupNativeFence "$HLOG" 2>/dev/null); echo "${n:-0}"; }
+egl_inode="" egl_offset=0 egl_total=0 egl_matched=0 egl_carry=""
+sample_egl() {
+  local next
+  next=$(python3 "${PID_HELPER%/*}/watchdog-log.py" "$HLOG" "$egl_inode" "$egl_offset" "$egl_total" "$egl_matched" "$egl_carry") || return
+  if [[ -n $next ]]; then
+    read -r egl_inode egl_offset egl_total egl_matched egl_carry <<< "$next"
+  fi
+}
 
 status() {
   local p rss; p=$(hypr_pid)
@@ -240,9 +248,10 @@ status() {
     echo "主线程 CPU: ${cpu_pct}%（上限 ${CPU_LIMIT}%）"
   fi
   timeout 5 hyprctl version >/dev/null 2>&1 && echo "hyprctl: 正常" || echo "hyprctl: 无响应"
-  x11_ok && echo "X11: 正常" || echo "X11: 异常/卡住"
+  if [[ -z ${DISPLAY:-} ]]; then echo "X11: 未启用"; else x11_ok && echo "X11: 正常" || echo "X11: 端点缺失或无响应"; fi
   fcitx_ok && echo "fcitx5: 正常" || echo "fcitx5: 异常"
-  echo "显卡同步报错: $(egl_count) 条"
+  sample_egl
+  echo "显卡同步报错: $egl_total 条"
 }
 
 case "${1:-}" in
@@ -275,7 +284,7 @@ while :; do
 
   if timeout 5 hyprctl version >/dev/null 2>&1; then
     hang=0
-    timeout 3 hyprctl clients -j 2>/dev/null | jq -r '.[] | select(.pid > 0) | .pid' 2>/dev/null | sort -u > "$PIDS_FILE.tmp" \
+    (( PIDS_ENABLED )) && timeout 3 hyprctl clients -j 2>/dev/null | jq -r '.[] | select(.pid > 0) | .pid' 2>/dev/null | python3 "$PID_HELPER" capture "$p" "$$" > "$PIDS_FILE.tmp" \
       && mv "$PIDS_FILE.tmp" "$PIDS_FILE"
   else
     hang=$((hang + 1)); say "hyprctl 无响应（第 $hang 次）"
@@ -302,7 +311,8 @@ while :; do
   rss=$(awk '/VmRSS/{print $2}' "/proc/$p/status" 2>/dev/null)
   (( ${rss:-0} > RSS_LIMIT_KB )) && ask_restart "Hyprland 常驻内存 $(( ${rss:-0} / 1024 ))MB，明显不正常。" memory
 
-  egl_hist+=("$(egl_count)")
+  sample_egl
+  egl_hist+=("$egl_total")
   (( ${#egl_hist[@]} > 30 )) && egl_hist=("${egl_hist[@]:1}")
   (( egl_hist[-1] - egl_hist[0] >= EGL_LIMIT )) && \
     ask_restart "显卡同步报错 5 分钟内新增 $(( egl_hist[-1] - egl_hist[0] )) 条（eglDupNativeFenceFD）。" egl

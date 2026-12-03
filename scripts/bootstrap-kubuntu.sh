@@ -99,14 +99,15 @@ setup_ssh_server() {
   if [[ -s "$HOME/.ssh/authorized_keys" ]]; then
     run_cmd sudo install -D -m 644 "$REPO/templates/etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf" /etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf
     run_cmd sudo rm -f /etc/ssh/sshd_config.d/99-hardening.conf
+    run_cmd sudo install -d -m 755 /run/sshd
     run_cmd sudo sshd -t
-    run_cmd sudo systemctl enable --now ssh.socket 2>/dev/null || true
-    run_cmd sudo systemctl reload-or-restart ssh.service 2>/dev/null || true
+    run_cmd sudo systemctl enable --now ssh.socket
+    if systemctl is-active --quiet ssh.service; then run_cmd sudo systemctl reload ssh.service; fi
   elif (( ! had_sshd )); then
     # 本次才装上 sshd 且还没有公钥：不能写禁用密码的加固，那就先别让它以密码登录方式对外开着
     echo "==> 尚未配置 ~/.ssh/authorized_keys：暂不启用 SSH 服务"
     echo "    放好公钥后重跑 ./bootstrap.sh"
-    run_cmd sudo systemctl disable --now ssh.socket ssh.service 2>/dev/null || true
+    run_cmd sudo systemctl disable --now ssh.socket ssh.service
   fi
 }
 

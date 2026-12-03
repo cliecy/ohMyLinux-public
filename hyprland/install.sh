@@ -4,6 +4,12 @@
 # 配置是软链接，改 ~/.config/hypr 等处就等于改这个仓库，提交即可。
 # 被替换掉的原有文件会移到 ~/.local/state/ohMyLinux/backup-<时间>/，不会删除。
 set -euo pipefail
+[[ $# -le 1 ]] || exit 2
+case "${1:-}" in
+  -h|--help) echo "用法：hyprland/install.sh "; exit 0 ;;
+  "") ;;
+  *) echo "用法：hyprland/install.sh " >&2; exit 2 ;;
+esac
 [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0，不要加 sudo" >&2; exit 1; }
 cd "$(dirname "$0")" || exit 1
 HERE="$PWD"
@@ -100,18 +106,10 @@ fi
 
 if [[ -e /etc/ohmylinux/hypr-gpu.lua ]]; then
   ln -sfn /etc/ohmylinux/hypr-gpu.lua "$state/gpu.lua"
-elif [[ ! -e "$state/gpu.lua" ]]; then
-  has_nvidia=0; has_igpu=0
-  for v in /sys/class/drm/card*/device/vendor; do
-    [[ -r "$v" ]] || continue
-    case "$(cat "$v")" in
-      0x10de) has_nvidia=1 ;;
-      0x8086|0x1002) has_igpu=1 ;;
-    esac
-  done
-  [[ -e /dev/nvidia0 ]] && has_nvidia=1
-  # 仅纯 NVIDIA 独显直连时写全局 GLX/VAAPI 变量；核显+独显混合笔记本保持空文件（由核显跑合成器防黑屏）
-  if (( has_nvidia && ! has_igpu )); then
+elif [[ ! -L "$state/gpu.lua" ]] && { [[ ! -s "$state/gpu.lua" ]] || grep -q '^-- 由 hyprland/install.sh 生成' "$state/gpu.lua"; }; then
+  # shellcheck source=scripts/gpu-mode.sh
+  source "$HERE/../scripts/gpu-mode.sh"
+  if [[ $(detect_gpu_mode) == nvidia ]]; then
     printf '%s\n' '-- 由 hyprland/install.sh 生成（纯 NVIDIA 独显直连）' \
       'hl.env("LIBVA_DRIVER_NAME", "nvidia")' \
       'hl.env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")' \

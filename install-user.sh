@@ -203,6 +203,7 @@ if [[ ! -f "$CONF/fcitx5/profile" ]] || (( REFRESH_FCITX5 )); then
       pgrep -u "$UID" -x 'fcitx5|\.fcitx5-wrapped' >/dev/null 2>&1 || break
       sleep 0.2
     done
+    if pgrep -u "$UID" -x 'fcitx5|\.fcitx5-wrapped' >/dev/null; then echo "fcitx5 仍在运行，保留 profile" >&2; exit 1; fi
   fi
 
   has_wetypex=0
@@ -241,7 +242,7 @@ echo
 echo "=== [8/8] 可选模块 ==="
 if (( WITH_GAMING )); then
   echo "==> 部署 Steam Gaming Mode 用户参数"
-  ./gaming-mode/install.sh
+  ./gaming-mode/install.sh --user-only
 fi
 
 

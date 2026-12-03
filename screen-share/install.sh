@@ -5,6 +5,7 @@
 #   ./screen-share/install.sh          链接配置（PipeWire 部分重新登录或重启 PipeWire 后生效）
 #   ./screen-share/install.sh --check  检查配置和当前会话里整条共享链路；有问题时退出码为 1
 set -euo pipefail
+[[ $# -le 1 ]] || { echo "参数过多（见 --help）" >&2; exit 2; }
 [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0，不要加 sudo" >&2; exit 1; }
 cd "$(dirname "$0")" || exit 1
 HERE="$PWD"
@@ -108,7 +109,9 @@ else
     # -r 不可靠（沙盒里显示可读，实际读会被拒），直接读，失败就跳过
     if portal_env="$(tr '\0' '\n' 2>/dev/null < "/proc/$pid/environ")"; then
       portal_desktop="$(sed -n 's/^XDG_CURRENT_DESKTOP=//p' <<< "$portal_env")"
-      if [[ $portal_desktop == "${XDG_CURRENT_DESKTOP:-}" ]]; then
+      if [[ -z ${XDG_CURRENT_DESKTOP:-} || -n ${SSH_CONNECTION:-} ]]; then
+        echo "  （当前终端没有本地图形会话上下文，跳过门户桌面比较）"
+      elif [[ $portal_desktop == "${XDG_CURRENT_DESKTOP:-}" ]]; then
         ok "门户服务按本会话的桌面（$portal_desktop）选后端"
       else
         fail "门户服务是上一个会话留下的（XDG_CURRENT_DESKTOP=$portal_desktop，当前是 ${XDG_CURRENT_DESKTOP:-空}），执行 systemctl --user restart xdg-desktop-portal"

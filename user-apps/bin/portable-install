@@ -3,7 +3,7 @@
 #   1. 解压或移入 ~/.local/opt/<app>/（保留用户态写权限，软件内置热更新可直接原位生效）
 #   2. 生成 ~/.local/bin/<app> 启动脚本（NixOS 下自动套 steam-run FHS 环境）
 #   3. 自动提取图标（支持直接从 Electron 的 resources/app.asar 解出高清图标）并写入 ~/.local/share/applications/<app>.desktop
-#   4. 登记到 ~/.local/opt/manifest.tsv（可选的 extras/backup.sh 会把它一并备份）
+#   4. 登记到 ~/.local/opt/manifest.tsv，供 extras/backup.sh 备份
 #
 # 用法：
 #   portable-install [--move] <目录 | 压缩包 | .AppImage> [应用ID]
@@ -31,6 +31,7 @@ EOF
   exit 2
 fi
 
+[[ $# -le 2 && "$SRC" != -* ]] || exit 2
 [[ -e "$SRC" ]] || { echo "找不到输入路径: $SRC" >&2; exit 1; }
 SRC_ABS="$(readlink -f "$SRC")"
 
@@ -58,6 +59,27 @@ APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps"
 mkdir -p "$OPT_ROOT" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 
+MANIFEST="$OPT_ROOT/manifest.tsv"
+[[ "$SLUG" != manifest.tsv && ! -L "$MANIFEST" ]] || exit 1
+exec {lock_fd}<"$OPT_ROOT"
+flock -x "$lock_fd"
+managed=0
+if [[ -f "$MANIFEST" ]] && awk -F '\t' -v id="$SLUG" '$1 == id {found=1} END {exit !found}' "$MANIFEST"; then managed=1; fi
+for target in "$DST" "$BIN_DIR/$SLUG" "$APP_DIR/$SLUG.desktop"; do
+  if [[ -L "$target" || ( -e "$target" && $managed == 0 ) ]]; then
+    echo "保留已有路径: $target" >&2; exit 1
+  fi
+done
+if [[ -f "$BIN_DIR/$SLUG" ]] && ! grep -Fxq "APP_DIR=$(printf '%q' "$DST")" "$BIN_DIR/$SLUG" &&
+   ! grep -Fxq "    if [[ -e $(printf '%q' "$DST")/chrome-sandbox ]]; then" "$BIN_DIR/$SLUG"; then
+  echo "保留非 portable-install 生成的命令: $BIN_DIR/$SLUG" >&2; exit 1
+fi
+if [[ -f "$APP_DIR/$SLUG.desktop" ]] && ! grep -Fxq "Exec=$BIN_DIR/$SLUG %U" "$APP_DIR/$SLUG.desktop"; then
+  echo "保留非 portable-install 生成的桌面入口" >&2; exit 1
+fi
+if [[ "$OPT_ROOT/" == "$SRC_ABS/"* || ( $MOVE_SRC == 1 && -L "$SRC" ) ]]; then
+  echo "源目录包含安装目录或是软链接" >&2; exit 1
+fi
 # 先在同一文件系统的暂存目录里把新版本完整准备好，成功后才替换旧目录：
 # 解压失败不会丢掉正在用的旧版本，源路径就在旧目录里时也不会被提前删掉
 stage="$(mktemp -d "$OPT_ROOT/.$SLUG.XXXXXX")"
@@ -66,18 +88,10 @@ cleanup() { rm -rf "$stage"; }
 trap cleanup EXIT
 
 if [[ -d "$SRC_ABS" ]]; then
-  if (( MOVE_SRC )); then
-    mv "$SRC_ABS" "$NEW"
-  else
-    cp -a "$SRC_ABS" "$NEW"
-  fi
+  cp -a "$SRC_ABS" "$NEW"
 elif [[ "$SRC_ABS" =~ \.(AppImage|appimage)$ ]]; then
   mkdir -p "$NEW"
-  if (( MOVE_SRC )); then
-    mv "$SRC_ABS" "$NEW/$SLUG.AppImage"
-  else
-    cp -a "$SRC_ABS" "$NEW/$SLUG.AppImage"
-  fi
+  cp -a "$SRC_ABS" "$NEW/$SLUG.AppImage"
   chmod +x "$NEW/$SLUG.AppImage"
 else
   mkdir "$stage/extract"
@@ -94,27 +108,27 @@ else
   else
     mv "$stage/extract" "$NEW"
   fi
-  (( MOVE_SRC )) && rm -f "$SRC_ABS"
+
 fi
 
-# 先在暂存目录中校验顶层可执行文件，确认结构正常后再替换旧目录，避免破坏原有可用版本
+# 先在暂存目录 $NEW 中校验主可执行文件，校验通过后再替换旧目录 $DST，避免失败时丢掉正在用的旧版本
+[[ -d "$NEW" && ! -L "$NEW" ]] || { echo "安装目录不能是软链接" >&2; exit 1; }
 EXEC_REL=""
 for cand in "$SLUG" "$SLUG.AppImage" "${SLUG^}"; do
-  if [[ -f "$NEW/$cand" && -x "$NEW/$cand" ]]; then
+  if [[ -f "$NEW/$cand" && -x "$NEW/$cand" && $(realpath "$NEW/$cand") == "$NEW/"* ]]; then
     EXEC_REL="$cand"
     break
   fi
 done
 if [[ -z "$EXEC_REL" ]]; then
-  found_exec="$(find "$NEW" -maxdepth 1 -type f -executable \
+  found_bin="$(find "$NEW" -maxdepth 1 -type f -executable \
     ! -name '*.so*' ! -name 'chrome-sandbox' ! -name 'chrome_crashpad_handler' \
-    | head -n1 || true)"
-  [[ -n "$found_exec" ]] && EXEC_REL="${found_exec#"$NEW"/}"
+    -print0 | tr '\0' '\n' | head -n1 || true)"
+  [[ -n "$found_bin" ]] && EXEC_REL="${found_bin#"$NEW"/}"
 fi
-[[ -n "$EXEC_REL" ]] || { echo "未在 $SRC_ABS 顶层找到主可执行文件，已保留旧版本" >&2; exit 1; }
+[[ -n "$EXEC_REL" ]] || { echo "未在归档顶层找到主可执行文件，已保留原目录未改动" >&2; exit 1; }
 
-rm -rf "$DST"
-mv "$NEW" "$DST"
+
 EXEC_BIN="$DST/$EXEC_REL"
 
 # 解析元数据并提取图标（优先读取 Electron 的 resources/app.asar 与 app-update.yml）
@@ -127,12 +141,12 @@ ICON_VALUE="application-x-executable"
 
 if [[ "$SLUG" == "antigravity" ]]; then
   UPDATE_URL="https://antigravity.google/download"
-elif [[ -f "$DST/resources/app-update.yml" ]]; then
-  UPDATE_URL="$(awk '/^url:/{print $2; exit}' "$DST/resources/app-update.yml" || echo "-")"
+elif [[ -f "$NEW/resources/app-update.yml" ]]; then
+  UPDATE_URL="$(awk '/^url:/{print $2; exit}' "$NEW/resources/app-update.yml" || echo "-")"
 fi
 
-if [[ -f "$DST/resources/app.asar" ]]; then
-  meta="$(python3 - "$DST/resources/app.asar" "$ICON_DIR/$SLUG.png" <<'PY'
+if [[ -f "$NEW/resources/app.asar" ]]; then
+  meta="$(python3 - "$NEW/resources/app.asar" "$stage/icon" <<'PY'
 import json, pathlib, struct, sys
 
 asar_path = pathlib.Path(sys.argv[1])
@@ -147,22 +161,25 @@ try:
         files = hdr.get("files", {})
         if "package.json" in files:
             pkg_entry = files["package.json"]
-            f.seek(data_offset + int(pkg_entry["offset"]))
-            pkg = json.loads(f.read(pkg_entry["size"]).decode("utf-8"))
-            name = pkg.get("productName") or pkg.get("name") or ""
-            wm = pkg.get("name") or ""
-            version = pkg.get("version") or ""
-            comment = pkg.get("description") or ""
+            if 0 < int(pkg_entry.get("size", 0)) <= 4 * 1024 * 1024:
+                f.seek(data_offset + int(pkg_entry["offset"]))
+                pkg = json.loads(f.read(int(pkg_entry["size"])).decode("utf-8"))
+                name = str(pkg.get("productName") or pkg.get("name") or "")
+                wm = str(pkg.get("name") or "")
+                version = str(pkg.get("version") or "")
+                comment = str(pkg.get("description") or "")
         for icon_key in ("icon.png", "app.png", "logo.png"):
             if icon_key in files and "offset" in files[icon_key]:
                 ic = files[icon_key]
-                f.seek(data_offset + int(ic["offset"]))
-                icon_out.write_bytes(f.read(ic["size"]))
-                has_icon = "1"
-                break
+                ic_size = int(ic.get("size", 0))
+                if 0 < ic_size <= 16 * 1024 * 1024:
+                    f.seek(data_offset + int(ic["offset"]))
+                    icon_out.write_bytes(f.read(ic_size))
+                    has_icon = "1"
+                    break
 except Exception:
     pass
-print("\x1f".join(x.replace("\x1f", " ").replace("\t", " ").replace("\n", " ") for x in (name, wm, version, comment, has_icon)))
+print("\x1f".join(x.replace("\x1f", " ").replace("\t", " ").replace("\n", " ").replace("\r", " ") for x in (name, wm, version, comment, has_icon)))
 PY
 )"
   IFS=$'\x1f' read -r m_name m_wm m_ver m_comm m_icon <<< "$meta"
@@ -174,43 +191,50 @@ PY
 fi
 
 if [[ "$ICON_VALUE" == "application-x-executable" ]]; then
-  found_icon="$(find "$DST" -maxdepth 2 -type f \( -iname '*.png' -o -iname '*.svg' \) | head -n1 || true)"
+  found_icon="$(find "$NEW" -maxdepth 2 -type f \( -iname '*.png' -o -iname '*.svg' \) | head -n1 || true)"
   if [[ -n "$found_icon" ]]; then
     ext="${found_icon##*.}"
-    cp -a "$found_icon" "$ICON_DIR/$SLUG.$ext"
+    cp "$found_icon" "$stage/icon"
     ICON_VALUE="$ICON_DIR/$SLUG.$ext"
   fi
 fi
 
-# NixOS 非 FHS 兼容：把解包目录内写死 #!/bin/bash 的内部文本脚本头改为 #!/usr/bin/env bash（-I 跳过二进制）
+# NixOS 非 FHS 兼容：仅对普通文件把写死 #!/bin/bash 的内部脚本头改为 #!/usr/bin/env bash（避免破坏符号链接）
 if [[ -e /etc/NIXOS ]]; then
-  grep -rIlZ '^#! */bin/bash' "$DST" 2>/dev/null \
+  find "$NEW" -type f -print0 \
+    | xargs -0r grep -lZ '^#! */bin/bash' 2>/dev/null \
     | xargs -0r sed -i '1s|^#! */bin/bash|#!/usr/bin/env bash|' || true
 fi
 
-# 生成跨 Kubuntu / NixOS 通用的命令入口（路径经 printf '%q' 转义，防止压缩包文件名注入 shell）
+# 生成跨 Kubuntu / NixOS 通用的命令入口（对路径使用 printf %q 转义防命令注入）
 # NixOS 下通过 steam-run 提供完整 FHS；若为带 chrome-sandbox 的绿色 Electron 包，
 # 在 steam-run (bwrap) 容器内需加 --no-sandbox 避免非 root SUID helper 校验失败。
 DST_Q="$(printf '%q' "$DST")"
-EXEC_Q="$(printf '%q' "$EXEC_BIN")"
-cat > "$BIN_DIR/$SLUG" <<EOF
+EXEC_BIN_Q="$(printf '%q' "$EXEC_BIN")"
+cat > "$stage/wrapper" <<EOF
 #!/usr/bin/env bash
+APP_DIR=$DST_Q
+APP_BIN=$EXEC_BIN_Q
 if [[ -e /etc/NIXOS ]]; then
-  [[ -z "\${NIX_LD:-}" && -r /etc/set-environment ]] && . /etc/set-environment
+  if [[ -z "\${NIX_LD:-}" && -r /etc/set-environment ]]; then
+    set +u
+    . /etc/set-environment
+    set -u
+  fi
   if command -v steam-run >/dev/null 2>&1; then
     extra_flags=()
-    if [[ -e $DST_Q/chrome-sandbox ]]; then
+    if [[ -e "\$APP_DIR/chrome-sandbox" ]]; then
       extra_flags+=(--no-sandbox --ozone-platform-hint=auto)
     fi
-    exec steam-run $EXEC_Q "\${extra_flags[@]}" "\$@"
+    exec steam-run "\$APP_BIN" "\${extra_flags[@]}" "\$@"
   fi
 fi
-exec $EXEC_Q "\$@"
+exec "\$APP_BIN" "\$@"
 EOF
-chmod +x "$BIN_DIR/$SLUG"
+chmod +x "$stage/wrapper"
 
 # 生成桌面启动器图标
-cat > "$APP_DIR/$SLUG.desktop" <<EOF
+cat > "$stage/desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=$NAME
@@ -222,17 +246,19 @@ StartupNotify=true
 StartupWMClass=$WM_CLASS
 Categories=Development;Utility;
 EOF
-command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" 2>/dev/null || true
-
-# 登记到 ~/.local/opt/manifest.tsv（extras/backup.sh 会备份它）
-MANIFEST="$OPT_ROOT/manifest.tsv"
-touch "$MANIFEST"
-tmp_m="$stage/manifest.tsv"
-{ awk -F'\t' -v s="$SLUG" '$1 != s' "$MANIFEST" 2>/dev/null || true; printf '%s\t%s\t%s\t%s\n' "$SLUG" "$NAME" "$VERSION" "$UPDATE_URL"; } \
-  | sort -u > "$tmp_m"
-chmod 644 "$tmp_m"
-mv "$tmp_m" "$MANIFEST"
-
+{
+  if [[ -f "$MANIFEST" ]]; then awk -F'\t' -v s="$SLUG" '$1 != s' "$MANIFEST"; fi
+  printf '%s\t%s\t%s\t%s\n' "$SLUG" "$NAME" "$VERSION" "$UPDATE_URL"
+} | sort -u > "$stage/manifest"
+files=("$stage/wrapper" "$BIN_DIR/$SLUG" "$stage/desktop" "$APP_DIR/$SLUG.desktop")
+if [[ -f "$stage/icon" ]]; then
+  [[ ! -L "$ICON_VALUE" && ( ! -e "$ICON_VALUE" || $managed == 1 ) ]] || exit 1
+  files+=("$stage/icon" "$ICON_VALUE")
+fi
+helper="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../scripts"
+python3 "$helper/publish-app.py" "$NEW" "$DST" "${files[@]}" "$stage/manifest" "$MANIFEST"
+if (( MOVE_SRC )) && [[ "$SRC_ABS" != "$DST" && "$SRC_ABS" != "$DST/"* ]]; then rm -rf -- "$SRC_ABS"; fi
+command -v update-desktop-database >/dev/null && update-desktop-database "$APP_DIR" 2>/dev/null || true
 echo "已安装 $NAME ($VERSION)："
 echo "  目录: $DST"
 echo "  命令: $BIN_DIR/$SLUG"

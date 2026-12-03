@@ -87,24 +87,16 @@ let
         target="$1"
         action="boot"
         [[ "''${2:-}" == "--switch" ]] && action="switch"
-        if [[ ! -f "$HOST_FILE" ]]; then
-          echo "没有 $HOST_FILE，请先在仓库里运行 ./bootstrap.sh" >&2
-          exit 1
-        fi
-        backup="$(mktemp)"
-        trap 'rm -f "$backup"' EXIT
-        cp -p "$HOST_FILE" "$backup"
-        sudo sed -i -E "s/^([[:space:]]*gpu[[:space:]]*=[[:space:]]*\")[^\"]+(\";)/\1$target\2/" "$HOST_FILE"
-        if ! grep -qE "^[[:space:]]*gpu[[:space:]]*=[[:space:]]*\"$target\";" "$HOST_FILE"; then
-          sudo cp "$backup" "$HOST_FILE"
-          echo "错误：$HOST_FILE 中未找到 gpu = \"...\"; 字段，已回滚。" >&2
-          exit 1
-        fi
-        echo "==> 已更新本机 $HOST_FILE: gpu = \"$target\"（Git 工作区保持干净）"
-        echo "==> 执行 sudo nixos-rebuild $action --impure --flake $REPO#default"
+        dest=/etc/ohmylinux/gpu.json
+        backup="$(mktemp -d)"
+        trap 'rm -rf "$backup"' EXIT
+        if [[ -f "$dest" ]]; then cp "$dest" "$backup/previous"; fi
+        tmp="$(sudo mktemp /etc/ohmylinux/.gpu.XXXXXX)"
+        printf '"%s"\n' "$target" | sudo tee "$tmp" >/dev/null
+        sudo chmod 644 "$tmp"
+        sudo mv -T "$tmp" "$dest"
         if ! sudo nixos-rebuild "$action" --impure --flake "$REPO#default"; then
-          echo "==> nixos-rebuild 失败，回滚 $HOST_FILE" >&2
-          sudo cp "$backup" "$HOST_FILE"
+          if [[ -f "$backup/previous" ]]; then sudo install -m644 "$backup/previous" "$dest"; else sudo rm -f "$dest"; fi
           exit 1
         fi
         if [[ "$action" == "boot" ]]; then

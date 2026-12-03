@@ -8,6 +8,12 @@
 #   ./install.sh --list        只列出识别到的鼠标，不改系统
 #   ./install.sh --uninstall   删掉映射（keyd 本身保留）
 set -euo pipefail
+[[ $# -le 1 ]] || exit 2
+case "${1:-}" in
+  -h|--help) echo "用法：mouse-buttons/install.sh --uninstall|--list"; exit 0 ;;
+  ""|--uninstall|--list) ;;
+  *) echo "用法：mouse-buttons/install.sh --uninstall|--list" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")"
 
 CONF=/etc/keyd/ohmylinux-side-buttons.conf

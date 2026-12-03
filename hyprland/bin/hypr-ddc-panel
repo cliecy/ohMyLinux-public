@@ -5,11 +5,12 @@
 # 这样和 hypr-monitor-solo 的联动只有一份逻辑。公共部分在 ../lib/hyprpanel.py。
 import fcntl
 import os
+import subprocess
 import sys
 import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
-from hyprpanel import BIN, GLib, Gtk, LayerPanel, label, main, run  # noqa: E402
+from hyprpanel import BIN, GLib, Gtk, LayerPanel, bg, label, main, run  # noqa: E402
 
 DDC_LOCK = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "hypr-ddc.lock")
 
@@ -18,9 +19,17 @@ PORTS = [("hdmi1", "HDMI 1"), ("hdmi2", "HDMI 2"), ("dp", "DP"), ("dp2", "DP 2")
 PORT_LABEL = dict(PORTS)
 
 
-def read_info():
+def read_info(force=False):
     mons = []
-    for line in run([f"{BIN}/hypr-ddc", "info"]).splitlines():
+    try:
+        if force:
+            subprocess.run([f"{BIN}/hypr-ddc", "probe"], timeout=90, check=True, capture_output=True)
+        result = subprocess.run([f"{BIN}/hypr-ddc", "info"], capture_output=True, text=True, timeout=90, check=True)
+    except subprocess.TimeoutExpired:
+        return [], "探测超时，请重试"
+    except (OSError, subprocess.CalledProcessError):
+        return [], "显示器探测失败，请重试"
+    for line in result.stdout.splitlines():
         parts = line.split("\t")
         if len(parts) < 6:
             continue
@@ -34,7 +43,7 @@ def read_info():
         mons.append(dict(side=side, serial=serial, home=home, target=target.split(),
                          disabled=disabled == "1", last=None if last == "-" else last,
                          model=model, title=title, ports=ports, ddc=ddc, desc=desc))
-    return mons
+    return mons, "" if mons else "没有找到显示器"
 
 
 class Monitor:
@@ -260,13 +269,14 @@ class Panel(LayerPanel):
                     self.flat_button("\uf009", "显示器排布（位置、分辨率、缩放）",
                                      lambda: self.launch([f"{BIN}/hypr-display-layout"])))
 
-        self.monitors = [Monitor(self, info) for info in read_info()]
-        if not self.monitors:
-            self.card.pack_start(label("没有找到显示器（hypr-ddc info 无输出）"), False, False, 0)
-        for m in self.monitors:
-            self.card.pack_start(m.box, False, False, 0)
-
+        self.monitors = []
+        self.probe_generation = 0
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.card.pack_start(self.body, False, False, 0)
+        self.message = label("正在探测显示器…")
+        self.card.pack_start(self.message, False, False, 0)
         foot = Gtk.Box(spacing=8)
+        foot.pack_end(self.flat_button("↻", "重新探测显示器", lambda: self.reload_state(True)), False, False, 0)
         self.link = Gtk.Switch()
         self.link.set_valign(Gtk.Align.CENTER)
         foot.pack_start(self.link, False, False, 0)
@@ -274,8 +284,7 @@ class Panel(LayerPanel):
         foot.pack_end(label("Esc 关闭", "subtle", xalign=1), False, False, 0)
         self.card.pack_start(foot, False, False, 0)
 
-        for m in self.monitors:
-            threading.Thread(target=m.load, daemon=True).start()
+        self.reload_state()
 
     def mirror_brightness(self, src, v):
         # 设对方的滑块会触发它自己的写入；值相同时 GTK 不再发信号，所以不会来回递归
@@ -283,12 +292,27 @@ class Panel(LayerPanel):
             if m is not src and m.bright is not None and m.bright.get_sensitive():
                 m.bright.set_value(v)
 
-    def reload_state(self):
-        infos = {i["side"]: i for i in read_info()}
-        for m in self.monitors:
-            if m.info["side"] in infos:
-                m.info.update(infos[m.info["side"]])
-                m.refresh_state()
+    def reload_state(self, force=False):
+        self.probe_generation += 1
+        generation = self.probe_generation
+        self.message.set_text("正在探测显示器…")
+
+        def apply(result):
+            if generation != self.probe_generation:
+                return
+            infos, message = result
+            self.message.set_text(message)
+            if message and message != "没有找到显示器":
+                return
+            for m in self.monitors:
+                self.body.remove(m.box)
+            self.monitors = [Monitor(self, info) for info in infos]
+            for m in self.monitors:
+                self.body.pack_start(m.box, False, False, 0)
+                threading.Thread(target=m.load, daemon=True).start()
+            self.body.show_all()
+
+        bg(lambda: read_info(force), apply)
         return False
 
 

@@ -5,6 +5,12 @@
 #   - user-apps-up：并行升级已经装上的自更新 CLI（claude / opencode / bun 全局包 / uv 工具……装了哪个升哪个）
 # 想装什么 curl | sh 的 CLI，直接照官方文档装到 ~/.local/bin 即可。
 set -euo pipefail
+[[ $# -le 1 ]] || exit 2
+case "${1:-}" in
+  -h|--help) echo "用法：user-apps/install.sh "; exit 0 ;;
+  "") ;;
+  *) echo "用法：user-apps/install.sh " >&2; exit 2 ;;
+esac
 [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0，不要加 sudo" >&2; exit 1; }
 cd "$(dirname "$0")" || exit 1
 HERE="$PWD"

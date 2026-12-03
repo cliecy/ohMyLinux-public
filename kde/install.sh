@@ -9,6 +9,7 @@
 #   ./kde/install.sh          写入（KDE 正在运行时立即生效）
 #   ./kde/install.sh --check  只检查，不改任何东西；有问题时退出码为 1
 set -euo pipefail
+[[ $# -le 1 ]] || exit 2
 [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0，不要加 sudo" >&2; exit 1; }
 cd "$(dirname "$0")" || exit 1
 HERE="$PWD"

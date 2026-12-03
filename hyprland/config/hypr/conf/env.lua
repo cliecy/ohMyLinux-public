@@ -37,7 +37,7 @@ hl.config({
 -- Hyprland-only GTK settings layer: writes go to ~/.config/dconf/hyprland,
 -- anything unset falls through to the shared (KDE) database.
 -- Holds dark theme / icons / color-scheme so KDE stays as it is.
-hl.env("DCONF_PROFILE", lib.home .. "/.config/dconf/hyprland.profile")
+hl.env("DCONF_PROFILE", (os.getenv("XDG_CONFIG_HOME") or (lib.home .. "/.config")) .. "/dconf/hyprland.profile")
 
 -- SSH agent: same gcr-ssh-agent socket the KDE session uses
 hl.env("SSH_AUTH_SOCK", lib.runtime .. "/gcr/ssh")

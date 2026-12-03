@@ -73,7 +73,7 @@ ohMyLinux 是一套 Hyprland + KDE Plasma 6 双桌面共存的配置，支持 **
 - **新加的可选功能**：在 `ohmylinux.example.toml` 里加一个默认关闭的开关并写好注释，Kubuntu（`scripts/bootstrap-kubuntu.sh`）和 NixOS（`nixos/modules/*.nix`，通过 `settings`）两边都要实现，再加进阶段 2 的询问清单。
 - **硬件强绑定的文件绝不进仓库**：磁盘 UUID、fstab、主机名、显示器排布、具体硬件 ID 等。需要硬件信息的功能在安装时探测（参考 `bootstrap.sh` 的显卡探测、`mouse-buttons/install.sh` 的鼠标识别）。
 - `templates/` 只放安装用的模板。`extras/` 里是可选脚本（`backup.sh` 备份到仓库外、`pack-usb.sh` 打离线包），安装流程不依赖它们，用户没要求时不要运行。
-- **NixOS**：不要让用户手动覆盖 `hardware-configuration.nix`。`bootstrap.sh` 会原位引用 `/etc/nixos/hardware-configuration.nix`，并把探测到的用户名、主机名、CPU、显卡档位（`amd` / `nvidia` / `intel` / `hybrid`）、仓库路径写进 `/etc/ohmylinux/host.nix`（不进 Git）。日常重建用 `ohmylinux-rebuild`。新建的 `.nix` 文件要先 `git add`，否则 flake 看不到。
+- **NixOS**：不要让用户手动覆盖 `hardware-configuration.nix`。`bootstrap.sh` 会原位引用 `/etc/nixos/hardware-configuration.nix`，并把探测到的用户名、主机名、CPU、显卡档位（`amd` / `nvidia` / `intel` / `hybrid`）、仓库路径写进 `/etc/ohmylinux/detected.nix`，`host.nix` 保留个人覆盖（不进 Git）。日常重建用 `ohmylinux-rebuild`。新建的 `.nix` 文件要先 `git add`，否则 flake 看不到。
 - **Hyprland 配置是 Lua 版**（`hyprland/config/hypr/hyprland.lua` + `conf/*.lua`，需要 Hyprland ≥ 0.56）。不要再写 hyprlang 格式的 Hyprland 配置；脚本里用 `hyprctl dispatch '<Lua 表达式>'` 和 `hyprctl eval '<Lua>'`（`hyprctl keyword` 已不存在）。`hypridle.conf` / `hyprlock.conf` 仍是 hyprlang。改完运行 `Hyprland --verify-config -c ~/.config/hypr/hyprland.lua` 检查。本机状态（显卡变量、显示器、默认程序）放在 `~/.local/state/hypr/`，不进 Git。
 - `~/.config/{hypr,waybar,swaync,fuzzel,wofi}`、`~/.local/bin/hypr-*`、`~/.zshrc`、`~/.p10k.zsh` 都是指向本仓库的软链接，直接编辑仓库里对应的文件即可。
 - 自带自动更新的 CLI 和绿色软件不要塞进 nixpkgs 或 apt，用 `portable-install` 装进 `~/.local/opt/`，用 `user-apps-up` 升级（见 `user-apps/README.md`）。

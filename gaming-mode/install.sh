@@ -3,6 +3,12 @@
 #   ./install.sh            安装（会要求 sudo 密码）
 #   ./install.sh --uninstall 卸载系统文件（保留 ~/.config 里的个人设置）
 set -euo pipefail
+[[ $# -le 1 ]] || exit 2
+case "${1:-}" in
+  -h|--help) echo "用法：gaming-mode/install.sh --uninstall|--user-only"; exit 0 ;;
+  ""|--uninstall|--user-only) ;;
+  *) echo "用法：gaming-mode/install.sh --uninstall|--user-only" >&2; exit 2 ;;
+esac
 [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0（需要提权处脚本内部会调用 sudo）" >&2; exit 1; }
 cd "$(dirname "$0")"
 
@@ -35,6 +41,7 @@ link_user_conf() {
   echo "已链接个人设置：$USER_CONF -> $src"
 }
 
+if [[ "${1:-}" == --user-only ]]; then link_user_conf; exit 0; fi
 if [[ -e /etc/NIXOS ]]; then
   echo "NixOS 下系统会话与服务已由 nixos/modules/gaming-and-sessions.nix 安装，这里只链接用户级参数。"
   link_user_conf

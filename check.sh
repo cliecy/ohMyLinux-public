@@ -67,7 +67,7 @@ if [[ "$MODE" == staged ]]; then
 else
   mapfile -d '' -t FILES < <(git ls-files -z)
 fi
-if ((${#FILES[@]} == 0)); then
+if ((${#FILES[@]} == 0)) && [[ "$MODE" != staged ]]; then
   echo "没有需要检查的文件"
   exit 0
 fi
@@ -77,25 +77,23 @@ SRC="$REPO"
 if [[ "$MODE" == staged ]]; then
   SRC="$(mktemp -d)"
   trap 'rm -rf "$SRC"' EXIT
-  printf '%s\0' "${FILES[@]}" | git checkout-index -z --stdin --prefix="$SRC/"
+  git checkout-index --all --prefix="$SRC/"
 fi
 
 # 一次性取出暂存区里的软链接与文件大小，避免逐个文件调用 git
 declare -A IS_LINK=() SIZE=()
 while IFS= read -r -d '' entry; do
-  meta="${entry%%$'\t'*}"
-  path="${entry#*$'\t'}"
-  [[ "${meta%% *}" == 120000 ]] && IS_LINK["$path"]=1
+  [[ ${entry%% *} == 120000 ]] && IS_LINK["${entry#*$'\t'}"]=1
 done < <(git ls-files -s -z)
 mapfile -t sizes < <(printf ':%s\n' "${FILES[@]}" | git cat-file --batch-check='%(objectsize)')
 for i in "${!FILES[@]}"; do
   SIZE["${FILES[$i]}"]="${sizes[$i]%% *}"
 done
 
-SH=() PY=() NIX=() LINKS=()
+SH=() PY=() NIX=() LINKS=("${!IS_LINK[@]}")
 for f in "${FILES[@]}"; do
   if [[ -n "${IS_LINK[$f]:-}" ]]; then
-    LINKS+=("$f"); continue
+    continue
   fi
   [[ -f "$SRC/$f" ]] || continue
   case "$f" in
@@ -168,8 +166,8 @@ fi
 echo "[4/5] 断链与大文件"
 fs_bad=0
 for l in "${LINKS[@]}"; do
-  if [[ ! -e "$REPO/$l" ]]; then
-    echo "    断链：$l -> $(readlink "$REPO/$l" 2>/dev/null || echo '?')"
+  if [[ ! -e "$SRC/$l" ]]; then
+    echo "    断链：$l -> $(readlink "$SRC/$l" 2>/dev/null || echo '?')"
     fs_bad=1
   fi
 done
@@ -184,22 +182,10 @@ done
 if ((fs_bad)); then fail "存在断链或超过 $((MAX_BYTES / 1024 / 1024)) MB 的文件"; else ok "通过"; fi
 
 echo "[5/5] 隐私/密钥扫描"
-pat_args=()
-for re in "${SECRET_RES[@]}"; do pat_args+=(-e "$re"); done
-if [[ "$MODE" == staged ]]; then
-  # 只看本次新增的行
-  hits="$(git diff --cached -U0 --no-color --src-prefix=a/ --dst-prefix=b/ --diff-filter=ACMR \
-    | awk '/^\+\+\+ /{file=substr($0,7); next} /^@@/{split($3,a,/[+,]/); line=a[2]; next}
-           /^\+/{print file ":" line ":" substr($0,2); line++}' \
-    | grep -E "${pat_args[@]}" | grep -v '^check\.sh:' || true)"
-else
-  hits="$(git grep -nIE "${pat_args[@]}" -- . ':!check.sh' || true)"
-fi
-if [[ -n "$hits" ]]; then
-  printf '%s\n' "$hits" | cut -c1-200 | sed 's/^/    /'
-  fail "疑似泄漏隐私或密钥，确认后再提交"
-else
+if python3 "$REPO/scripts/check-secrets.py" "$MODE" "${SECRET_RES[@]}"; then
   ok "通过"
+else
+  fail "隐私扫描发现匹配或未能完成"
 fi
 
 echo
