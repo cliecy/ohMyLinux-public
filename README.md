@@ -80,7 +80,7 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 - [`mouse-buttons/`](mouse-buttons/README.md)：带侧键鼠标的通用映射（前侧键 Super+Tab，后侧键按住即 Super），自动识别鼠标，对应 `features.mouse_buttons`。
 - [`user-apps/`](user-apps/README.md)：`portable-install`（把绿色软件归位到 `~/.local/opt`）与 `user-apps-up`。
 - [`nixos/`](nixos/INSTALL.md)：NixOS 声明式系统模块（第一公民 / 功能上限标杆）。
-- [`distros/`](distros/README.md)：可插拔 FHS 发行版系统层适配（当前含 `ubuntu/`，未来可按需新增 `fedora/`、`arch/`）。
+- [`distros/`](distros/README.md)：可插拔 FHS 发行版系统层适配（已内置 `ubuntu/`、`arch/`、`fedora/`）。
 - `system/`：硬件无关的通用 `/etc` 规则（zram、sysctl、powercap udev、sshd 加固），供各 FHS 发行版复用。
 - `extras/`：可选脚本，安装不依赖它们。`backup.sh` 把本机配置和软件清单备份到仓库外的目录（默认 `~/ohmylinux-backup`）；`pack-usb.sh` 把仓库连同 `ohmylinux.toml` 和本机笔记打成离线包，方便拷进 U 盘。
 

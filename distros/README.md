@@ -1,7 +1,17 @@
 # distros — FHS 发行版系统层适配
 
 NixOS 通过仓库根目录的 `flake.nix` + `nixos/` 声明式管理整个系统，是本仓库的功能上限与参考标准。
-主流 FHS 发行版（当前包含 `ubuntu/`，未来可按需新增 `fedora/`、`arch/` 等）只需要在此目录下提供一个同名子目录，读取同一份 `ohmylinux.toml` 并复用 `system/` 与全部用户层模块即可。
+主流 FHS 发行版只需要在此目录下提供一个同名子目录，读取同一份 `ohmylinux.toml` 并复用 `system/` 与全部用户层模块即可。
+
+## 已内置适配
+
+| 目录 | 覆盖发行版（按 `/etc/os-release` `ID` / `ID_LIKE`） | 说明 |
+|---|---|---|
+| `ubuntu/` | Ubuntu / Kubuntu / Debian 系 | APT 装包、NVIDIA 驱动探测、AppArmor 沙盒放行 |
+| `arch/` | Arch Linux / CachyOS / EndeavourOS / Manjaro 等 | `pacman` 官方源装包，读取 `packages.pacman` 与 `packages.flatpak` |
+| `fedora/` | Fedora / Nobara / Ultramarine 等 | `dnf` 装包 + 按需启用 Hyprland / keyd / Ghostty COPR，读取 `packages.dnf` 与 `packages.flatpak` |
+
+各发行版共享 `distros/common.sh`。
 
 ## 最小适配约定
 
