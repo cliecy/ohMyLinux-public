@@ -42,7 +42,7 @@ in
   hardware.enableRedistributableFirmware = true;
   hardware.i2c.enable = true; # ddcutil 读写 /dev/i2c-*（显示器 DDC/CI）
 
-  # 内存的 50%（最多 32GB）做 zstd zram，与 Kubuntu 侧 templates/etc/systemd/zram-generator.conf 一致
+  # 内存的 50%（最多 32GB）做 zstd zram，与 FHS 发行版侧 system/etc/systemd/zram-generator.conf 一致
   zramSwap = {
     enable = true;
     algorithm = "zstd";

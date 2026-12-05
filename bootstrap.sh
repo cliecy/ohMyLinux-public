@@ -321,9 +321,24 @@ EOF
   fi
 }
 
+find_distro_adapter() {
+  local id="" id_like="" cand
+  if [[ -r /etc/os-release ]]; then
+    # shellcheck source=/dev/null
+    id="$(. /etc/os-release && echo "${ID:-}")"
+    # shellcheck source=/dev/null
+    id_like="$(. /etc/os-release && echo "${ID_LIKE:-}")"
+  fi
+  for cand in "$id" $id_like; do
+    [[ -n "$cand" && -f "$REPO/distros/$cand/bootstrap.sh" ]] && { echo "$cand"; return 0; }
+  done
+  [[ -f /etc/debian_version && -f "$REPO/distros/ubuntu/bootstrap.sh" ]] && { echo "ubuntu"; return 0; }
+  return 1
+}
+
 if [[ -e /etc/NIXOS ]]; then
   bootstrap_nixos
-elif [[ -f /etc/debian_version ]]; then
+elif distro_id="$(find_distro_adapter)"; then
   # 纯 NVIDIA 独显直连时 gamescope 会话不正常，跳过 Steam Gaming Mode（hybrid 由核显出画面，不受影响）。
   # 确实要装就设 OHMYLINUX_FORCE_NVIDIA_EXTRAS=1
   if [[ "${OHMYLINUX_FORCE_NVIDIA_EXTRAS:-0}" != "1" ]] && (( WITH_GAMING )) && [[ "$(detect_gpu_mode)" == nvidia ]]; then
@@ -331,10 +346,10 @@ elif [[ -f /etc/debian_version ]]; then
     WITH_GAMING=0
   fi
   export OHMYLINUX_WITH_GAMING="$WITH_GAMING"
-  # shellcheck source=scripts/bootstrap-kubuntu.sh
-  source "$REPO/scripts/bootstrap-kubuntu.sh"
-  bootstrap_kubuntu
+  # shellcheck source=/dev/null
+  source "$REPO/distros/$distro_id/bootstrap.sh"
+  bootstrap_distro
 else
-  echo "不支持的发行版（仅支持 Kubuntu/Ubuntu 与 NixOS）。用户层配置可尝试运行 ./install-user.sh" >&2
+  echo "尚未为当前发行版编写系统层适配（见 distros/README.md）。用户层配置可直接运行 ./install-user.sh" >&2
   exit 1
 fi

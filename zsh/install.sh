@@ -17,9 +17,14 @@ if [[ -e /etc/NIXOS ]]; then
     command -v "$cmd" >/dev/null || { echo "未找到 $cmd，请检查 nixos/configuration.nix" >&2; exit 1; }
   done
 else
+  missing_pkgs=()
   for pkg in zsh git zoxide; do
-    command -v "$pkg" >/dev/null || sudo apt-get install -y "$pkg"
+    command -v "$pkg" >/dev/null || missing_pkgs+=("$pkg")
   done
+  if (( ${#missing_pkgs[@]} )); then
+    echo "缺少依赖：${missing_pkgs[*]}（本脚本免 sudo，请先用当前发行版的包管理器安装后再重跑）" >&2
+    exit 1
+  fi
 fi
 
 ZSH_DIR=$HOME/.oh-my-zsh

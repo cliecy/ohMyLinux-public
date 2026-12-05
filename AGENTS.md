@@ -1,6 +1,6 @@
 # AGENTS.md — 给 AI 助手的安装与维护指南
 
-ohMyLinux 是一套 Hyprland + KDE Plasma 6 双桌面共存的配置，支持 **Kubuntu/Ubuntu** 和 **NixOS** 两个系统，两者功能对等，脚本运行时自动识别。用户通常只有一台电脑，也可能是第一次装 Linux。
+ohMyLinux 是一套 Hyprland + KDE Plasma 6 双桌面共存的配置，采用**三层解耦架构**：以 **NixOS** 为第一公民标杆，所有用户层配置与通用系统规则发行版无关，主流 FHS 发行版通过 `distros/<id>/` 适配层对齐（当前内置 `distros/ubuntu/`，未来可按需扩展 Fedora / Arch），脚本运行时自动识别系统。用户通常只有一台电脑，也可能是第一次装 Linux。
 
 **把本仓库当参考实现，而不是必须照搬的流程。** 脚本覆盖常见情况；遇到脚本没考虑到的硬件或需求，按用户的实际情况调整，并把做过的事记进本机笔记（见下文）。
 
@@ -69,13 +69,14 @@ ohMyLinux 是一套 Hyprland + KDE Plasma 6 双桌面共存的配置，支持 **
 
 ## 维护约定
 
+- 仓库根目录的 `oml` 是各脚本的统一入口（`oml` 看全部命令，`oml help <命令>` 看说明），由 `install-user.sh` 链接到 `~/.local/bin/oml`。**新增入口脚本或给脚本加了新参数时，同步在 `oml` 里加分发和 help**；改成不是人人适用的（和一些机器绑定的）命令时不要进公仓的 `oml`。
 - **不要把个人选择写进仓库文件。** 某个用户想要的软件或功能写进 `ohmylinux.toml`。NixOS 上更复杂的定制写进 `/etc/ohmylinux/local.nix`（普通 NixOS 模块，flake 会自动导入），不要改 `nixos/modules/*.nix` 来塞个人软件。
-- **新加的可选功能**：在 `ohmylinux.example.toml` 里加一个默认关闭的开关并写好注释，Kubuntu（`scripts/bootstrap-kubuntu.sh`）和 NixOS（`nixos/modules/*.nix`，通过 `settings`）两边都要实现，再加进阶段 2 的询问清单。
+- **新加的可选功能**：在 `ohmylinux.example.toml` 里加一个默认关闭的开关并写好注释，NixOS（`nixos/modules/*.nix`，通过 `settings`）和已适配的 FHS 发行版（`distros/ubuntu/bootstrap.sh` 等）两边都要实现，再加进阶段 2 的询问清单。
 - **硬件强绑定的文件绝不进仓库**：磁盘 UUID、fstab、主机名、显示器排布、具体硬件 ID 等。需要硬件信息的功能在安装时探测（参考 `bootstrap.sh` 的显卡探测、`mouse-buttons/install.sh` 的鼠标识别）。
-- `templates/` 只放安装用的模板。`extras/` 里是可选脚本（`backup.sh` 备份到仓库外、`pack-usb.sh` 打离线包），安装流程不依赖它们，用户没要求时不要运行。
+- `system/` 放硬件无关的通用 `/etc` 规则（供各 FHS 发行版复用），`distros/<id>/` 放对应发行版的装包与专属修补（见 `distros/README.md`）。`extras/` 里是可选脚本（`backup.sh` 备份到仓库外、`pack-usb.sh` 打离线包），安装流程不依赖它们，用户没要求时不要运行。
 - **NixOS**：不要让用户手动覆盖 `hardware-configuration.nix`。`bootstrap.sh` 会原位引用 `/etc/nixos/hardware-configuration.nix`，并把探测到的用户名、主机名、CPU、显卡档位（`amd` / `nvidia` / `intel` / `hybrid`）、仓库路径写进 `/etc/ohmylinux/detected.nix`，`host.nix` 保留个人覆盖（不进 Git）。日常重建用 `ohmylinux-rebuild`。新建的 `.nix` 文件要先 `git add`，否则 flake 看不到。
 - **Hyprland 配置是 Lua 版**（`hyprland/config/hypr/hyprland.lua` + `conf/*.lua`，需要 Hyprland ≥ 0.56）。不要再写 hyprlang 格式的 Hyprland 配置；脚本里用 `hyprctl dispatch '<Lua 表达式>'` 和 `hyprctl eval '<Lua>'`（`hyprctl keyword` 已不存在）。`hypridle.conf` / `hyprlock.conf` 仍是 hyprlang。改完运行 `Hyprland --verify-config -c ~/.config/hypr/hyprland.lua` 检查。本机状态（显卡变量、显示器、默认程序）放在 `~/.local/state/hypr/`，不进 Git。
-- `~/.config/{hypr,waybar,swaync,fuzzel,wofi}`、`~/.local/bin/hypr-*`、`~/.zshrc`、`~/.p10k.zsh` 都是指向本仓库的软链接，直接编辑仓库里对应的文件即可。
+- `~/.config/{hypr,waybar,swaync,fuzzel,wofi,alacritty,ghostty}`、`~/.local/bin/hypr-*`、`~/.zshrc`、`~/.p10k.zsh` 都是指向本仓库的软链接，直接编辑仓库里对应的文件即可。
 - 自带自动更新的 CLI 和绿色软件不要塞进 nixpkgs 或 apt，用 `portable-install` 装进 `~/.local/opt/`，用 `user-apps-up` 升级（见 `user-apps/README.md`）。
 - **KDE 用户层配置统一走 `kde/install.sh`**（输入法、鼠标侧键在 KDE 里的功能、Plasma 启动时清掉 Hyprland 残留的环境变量）：要固定的 KDE 设置用 `kwriteconfig6` / kglobalaccel D-Bus 加到这里，并在 `--check` 里加对应检查；改完运行 `./kde/install.sh --check`。不要整份拷贝 KDE 的 rc 文件。
 - **屏幕共享（xdg-desktop-portal / PipeWire）相关的修补统一记在 `screen-share/`**（README 里有各环节和对应文件的对照表）；改了门户配置、PipeWire 或会话切换逻辑后跑 `./screen-share/install.sh --check`。

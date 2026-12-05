@@ -1,0 +1,14 @@
+# distros — FHS 发行版系统层适配
+
+NixOS 通过仓库根目录的 `flake.nix` + `nixos/` 声明式管理整个系统，是本仓库的功能上限与参考标准。
+主流 FHS 发行版（当前包含 `ubuntu/`，未来可按需新增 `fedora/`、`arch/` 等）只需要在此目录下提供一个同名子目录，读取同一份 `ohmylinux.toml` 并复用 `system/` 与全部用户层模块即可。
+
+## 最小适配约定
+
+新增一个发行版（例如 `distros/fedora/` 或 `distros/arch/`）时，只需提供 `distros/<id>/bootstrap.sh`（`<id>` 匹配 `/etc/os-release` 中的 `ID` 或 `ID_LIKE`），并定义 `bootstrap_distro()` 函数：
+
+1. **安装系统软件包**：对照 `nixos/modules/{desktop,apps,peripherals}.nix` 安装核心桌面、终端、字体、输入法，并读取 `ohmylinux.toml` 的 `[features]`、`[input]`、`[packages]`。
+2. **部署通用系统规则**：按需安装 `system/etc/` 下的 zram、sysctl、udev、sshd 加固等硬件无关规则，以及本发行版特有的修补。
+3. **调用通用系统模块与用户层**：依次调用 `./session-switch/install.sh`、按需的 `./mouse-buttons/install.sh` / `./gaming-mode/install.sh`，以及 `./install-user.sh`。
+
+尚未编写系统层适配的发行版，装好基础系统包后仍可直接运行 `./install-user.sh` 复用全部用户层配置。

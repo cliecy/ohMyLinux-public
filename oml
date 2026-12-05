@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# oml — ohMyLinux 的统一入口：仓库里各个 .sh 都能从这里调，不用记路径。
+#   oml                 总览
+#   oml help <命令>     某个命令的详细说明（oml <命令> --help 也行）
+# 本文件只做分发，真正干活的还是各模块自己的脚本；直接跑那些脚本照样可以。
+# 由 install-user.sh 链接到 ~/.local/bin/oml。
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+IS_NIXOS=0
+[[ -e /etc/NIXOS || -e /run/current-system/nixos-version ]] && IS_NIXOS=1
+
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
+  B=$'\e[1m' D=$'\e[2m' C=$'\e[36m' Y=$'\e[33m' R=$'\e[31m' G=$'\e[32m' N=$'\e[0m'
+else
+  B='' D='' C='' Y='' R='' G='' N=''
+fi
+
+die() { echo "${R}oml:${N} $*" >&2; exit 2; }
+run() { echo "${D}→ ${*/#$REPO\//}${N}" >&2; "$@"; }
+nixos_only() { ((IS_NIXOS)) || die "$1 只在 NixOS 上可用"; }
+
+# 模块名 → 安装脚本（oml install <模块>）
+declare -A MODULES=(
+  [hyprland]="hyprland/install.sh"
+  [kde]="kde/install.sh"
+  [terminal]="terminal/install.sh"
+  [fcitx5]="fcitx5/install.sh"
+  [zsh]="zsh/install.sh"
+  [git-auth]="git-auth/install.sh"
+  [screen-share]="screen-share/install.sh"
+  [user-apps]="user-apps/install.sh"
+  [mouse-buttons]="mouse-buttons/install.sh"
+  [session-switch]="session-switch/install.sh"
+  [gaming-mode]="gaming-mode/install.sh"
+)
+MODULE_ORDER=(hyprland kde terminal fcitx5 zsh git-auth screen-share user-apps mouse-buttons session-switch gaming-mode)
+declare -A MODULE_DESC=(
+  [hyprland]="Hyprland 配置、面板和 hypr-* 脚本的软链接（免 sudo）"
+  [kde]="KDE 输入法环境、鼠标侧键功能、清 Hyprland 残留变量（免 sudo，可加 --check）"
+  [terminal]="Alacritty / Ghostty / btop 配置（免 sudo）"
+  [fcitx5]="Fcitx5 输入法与 Rime 配置（按 ohmylinux.toml [input]，免 sudo，可加 --refresh-fcitx5）"
+  [zsh]="zsh + oh-my-zsh + powerlevel10k，登录 shell 换成 zsh"
+  [git-auth]="git 用 gh 取 GitHub 凭据，避免 SSH 下被锁着的 KWallet 卡住（免 sudo，可加 --check）"
+  [screen-share]="屏幕共享修补：PipeWire / 门户（免 sudo，可加 --check）"
+  [user-apps]="用户态软件的落脚点与工具：portable-install / user-apps-up（免 sudo）"
+  [mouse-buttons]="keyd 鼠标侧键映射（sudo，可加 --uninstall；NixOS 走 rebuild）"
+  [session-switch]="Hyprland ↔ KDE ↔ Gaming Mode 一键切换（sudo，可加 --uninstall；NixOS 已内置）"
+  [gaming-mode]="Steam Gaming Mode 登录会话（sudo，可加 --uninstall）"
+)
+
+detect_os_label() {
+  if ((IS_NIXOS)); then echo "NixOS"; return; fi
+  if [[ -r /etc/os-release ]]; then
+    # shellcheck source=/dev/null
+    . /etc/os-release
+    echo "${NAME:-${ID:-Linux}}"
+    return
+  fi
+  echo "Linux"
+}
+
+overview() {
+  cat <<EOF
+${B}oml${N} — ohMyLinux 统一入口  ${D}(仓库：${REPO/#$HOME/\~}，系统：$(detect_os_label))${N}
+
+${B}用法${N}  oml <命令> [参数]      ${D}oml help <命令> 看详细说明${N}
+
+${Y}部署与恢复${N}
+  ${C}bootstrap${N} [选项]          从头一键安装：系统层 + 装包 + 用户层（要 sudo）
+  ${C}user${N} [选项]               只刷用户层软链接与配置（免 sudo）
+  ${C}install${N} <模块> [参数]     单独装一个模块；不带模块名列出全部
+  ${C}rebuild${N} [动作]            NixOS：应用系统配置（默认 switch）
+  ${C}update${N}                    升级已装的自更新 CLI 和绿色软件
+
+${Y}日常维护${N}
+  ${C}backup${N}                    把本机配置备份到仓库外（默认 ~/ohmylinux-backup）
+  ${C}check${N} [--staged]          提交前自检：shellcheck、语法、断链、密钥扫描
+  ${C}doctor${N}                    一次跑完所有只读检查，看哪里不对
+  ${C}pack-usb${N}                  打离线包到 dist/，连同 ohmylinux.toml 和本机笔记
+
+${Y}开机与会话${N}
+  ${C}boot${N} [gaming|desktop]     开机默认进 Gaming Mode 还是 SDDM 登录界面；不带参数看当前
+  ${C}session${N} <hyprland|kde|gaming>  立刻切换桌面会话（未保存的内容会丢）
+  ${C}gpu${N} [档位] [--switch]     NixOS：查看 / 切换显卡档位
+
+${Y}显示器与外设${N}
+  ${C}layout${N} [--reset]          Hyprland 显示器排布：打开图形界面，或恢复手写的默认
+  ${C}mouse${N} [status|uninstall]  鼠标侧键（keyd）：不带参数是安装 / 更新
+
+${D}例子：oml boot desktop   oml install kde --check   oml help bootstrap${N}
+EOF
+}
+
+# 每个命令的详细说明；能直接用脚本自带 --help 的，在说明后面附上
+cmd_help() {
+  local c=${1:-}
+  case "$c" in
+    "" ) overview; return ;;
+    bootstrap) cat <<EOF
+${B}oml bootstrap${N} [选项]   → ./bootstrap.sh
+新电脑上从头恢复整个环境：系统设置、装包、用户层配置。可重复运行，已完成的步骤会跳过。
+Ubuntu 和 NixOS 都用它，脚本自己识别系统；装什么由 ohmylinux.toml 决定。
+
+EOF
+      "$REPO/bootstrap.sh" --help ;;
+    user) cat <<EOF
+${B}oml user${N} [选项]   → ./install-user.sh
+只部署用户层：Hyprland / zsh / 终端 / KDE / 屏幕共享 / 输入法 / 字体 / user-apps。不用 sudo，可重复运行。
+改了仓库里的配置、或者装完系统包之后，跑这个就够了。
+
+EOF
+      "$REPO/install-user.sh" --help ;;
+    install) cat <<EOF
+${B}oml install${N} <模块> [参数]   → ./<模块>/install.sh [参数]
+单独装一个模块，参数原样传给模块脚本。
+
+EOF
+      local m
+      for m in "${MODULE_ORDER[@]}"; do printf '  %s%-15s%s %s\n' "$C" "$m" "$N" "${MODULE_DESC[$m]}"; done
+      echo
+      echo "${D}别名：mouse = mouse-buttons，gaming = gaming-mode${N}" ;;
+    rebuild) cat <<EOF
+${B}oml rebuild${N} [switch|boot|test|...] [nixos-rebuild 的参数]   → ohmylinux-rebuild
+NixOS 专用。等于 sudo nixos-rebuild <动作> --impure --flake <仓库路径>#default。
+  oml rebuild           立刻切换到新配置
+  oml rebuild boot      下次开机生效（改内核、显卡驱动时用）
+改了 ohmylinux.toml 后用它应用即可。
+EOF
+      ;;
+    update) cat <<EOF
+${B}oml update${N}   → user-apps/bin/user-apps-up
+并行把所有不受系统包管理器控制、已经装上的软件升到最新（claude / opencode / bun 全局包 / uv 工具……装了哪个升哪个）。
+装新软件不归它管：curl 安装的 CLI 照官方文档装到 ~/.local/bin；绿色软件用 portable-install 装进 ~/.local/opt。
+系统包不归它管：Ubuntu 用 apt；NixOS 先 nix flake update 再 oml rebuild。
+EOF
+      ;;
+    backup) cat <<EOF
+${B}oml backup${N} [输出目录]   → extras/backup.sh
+把本机的配置状态和软件清单备份到仓库外（默认 ~/ohmylinux-backup），方便换机时对照或手动恢复。
+不写回本仓库，不影响安装流程；刻意不备份 SSH 私钥、Token、钱包、浏览器数据和缓存。可重复运行。
+EOF
+      ;;
+    check) echo "${B}oml check${N} [选项]   → ./check.sh"; echo; "$REPO/check.sh" --help ;;
+    pack-usb) cat <<EOF
+${B}oml pack-usb${N} [输出目录]   → extras/pack-usb.sh
+把仓库当前提交打成离线包放到 dist/（默认），连同本地的 ohmylinux.toml 和 ohmylinux.notes.md，
+方便拷进 U 盘带到新电脑（比如在 NixOS Live ISO 里直接解压安装）。
+EOF
+      ;;
+    doctor) cat <<EOF
+${B}oml doctor${N}
+只读，依次跑：
+  - KDE 用户层配置检查        (kde/install.sh --check)
+  - 屏幕共享整条链路检查      (screen-share/install.sh --check)
+  - 鼠标侧键映射是否覆盖当前接着的鼠标 (oml mouse status)
+  - 开机默认会话              (oml boot)
+有任何一项不对时退出码为 1。
+EOF
+      ;;
+    boot) cat <<EOF
+${B}oml boot${N} [gaming|desktop|status]   → gaming-mode/boot-default.sh
+  oml boot            看当前开机默认
+  oml boot gaming     开机自动登录 Steam Gaming Mode（不输密码）
+  oml boot desktop    开机停在 SDDM 登录界面（恢复原样）
+要 sudo，需要先开 features.gaming。在 Gaming Mode 里点 Steam「切换到桌面」会进 Hyprland，不受这个设置影响。
+EOF
+      ;;
+    session) cat <<EOF
+${B}oml session${N} <hyprland|kde|gaming>   → hypr-session-switch
+不经过登录界面，直接结束当前会话、进入目标会话。${R}不会再确认，没保存的东西会丢。${N}
+需要先装 session-switch（Ubuntu：oml install session-switch；NixOS 已内置）。
+Hyprland 里的快捷键：Super+Ctrl+Alt+Shift+K 进 KDE，…+G 进 Gaming Mode。
+EOF
+      ;;
+    gpu) cat <<EOF
+${B}oml gpu${N} [status | amd|nvidia|intel|hybrid [--switch]]   → ohmylinux-gpu
+NixOS 专用。看当前显卡档位，或改档位（默认下次开机生效，加 --switch 立刻切）。
+EOF
+      ;;
+    layout) cat <<EOF
+${B}oml layout${N} [--reset]   → hypr-display-layout
+  oml layout           打开 nwg-displays 拖动调排布、分辨率、缩放、旋转
+  oml layout --reset   丢掉图形界面调出来的排布，回到 hyprland/config/hypr/conf/monitors.lua 里的默认
+图形界面的结果存在 ~/.local/state/hypr/monitor-layout.conf，只对 Hyprland 生效。
+单屏模式不在这里：用 Super+Alt+←/→。
+EOF
+      ;;
+    mouse) cat <<EOF
+${B}oml mouse${N} [install|uninstall|status]   → mouse-buttons/install.sh
+系统层统一鼠标侧键：前侧键 = Super+Tab，后侧键 = 按住 Super。对应 features.mouse_buttons。
+不限型号：自动识别当前接着的、带这两个侧键的鼠标，把 ID 写进 /etc/keyd/ohmylinux-side-buttons.conf。
+映射在 Hyprland、KDE、Gaming Mode 里都生效，详见 mouse-buttons/README.md。
+  oml mouse            安装 / 更新映射（要 sudo；NixOS 上先开 features.mouse_buttons 再 oml rebuild）
+  oml mouse status     看映射是否覆盖当前接着的鼠标、keyd 是否在跑
+  oml mouse uninstall  删掉映射（keyd 本身保留）
+换了鼠标（新 ID 不在配置里）就重跑 oml mouse。
+EOF
+      ;;
+    *) die "没有命令 $c，运行 oml 看全部命令" ;;
+  esac
+}
+
+mouse_status() {
+  local conf=/etc/keyd/ohmylinux-side-buttons.conf ok=0 id name
+  # 复用 mouse-buttons/install.sh 的识别逻辑：--list 输出带侧键鼠标的 vendor:product
+  mapfile -t ids < <("$REPO/mouse-buttons/install.sh" --list | grep -E '^[0-9a-f]{4}:[0-9a-f]{4}$')
+
+  if [[ -e $conf ]]; then
+    echo "${G}✓${N} $conf 已生成"
+  elif (( ${#ids[@]} )); then
+    echo "${R}✗${N} 没装：$conf 不存在（运行 $( ((IS_NIXOS)) && echo 'oml mouse + oml rebuild' || echo 'oml mouse')）"; ok=1
+  else
+    echo "${D}— 当前没有识别到带侧键的鼠标，也没装映射（要用就运行 oml mouse）${N}"
+  fi
+
+  for id in "${ids[@]}"; do
+    name=$(awk -v v="${id%%:*}" -v p="${id##*:}" '
+      /^I:/ { match($0,/Vendor=[0-9a-f]+/); vv=substr($0,RSTART+7,RLENGTH-7); match($0,/Product=[0-9a-f]+/); pp=substr($0,RSTART+8,RLENGTH-8) }
+      /^N:/ && vv==v && pp==p { sub(/^N: Name=/,""); gsub(/"/,""); print; exit }' /proc/bus/input/devices)
+    echo "  接着：${name:-未知设备} ($id)"
+    if [[ -e $conf ]] && ! sed -n '/^\[ids\]/,/^\[main\]/p' "$conf" | grep -qx "$id"; then
+      echo "${Y}!${N} $id 不在 $conf 里（换了鼠标后重跑 $( ((IS_NIXOS)) && echo 'oml mouse + oml rebuild' || echo 'oml mouse')）"; ok=1
+    fi
+  done
+
+  if [[ -e $conf ]]; then
+    if systemctl is-active -q keyd 2>/dev/null; then
+      echo "${G}✓${N} keyd 在运行"
+    else
+      echo "${R}✗${N} keyd 没在运行（sudo journalctl -eu keyd）"; ok=1
+    fi
+  fi
+  return $ok
+}
+
+doctor() {
+  local rc=0
+  echo "${Y}== KDE 用户层 ==${N}";   "$REPO/kde/install.sh" --check || rc=1
+  echo; echo "${Y}== 屏幕共享 ==${N}"; "$REPO/screen-share/install.sh" --check || rc=1
+  echo; echo "${Y}== 鼠标侧键 ==${N}"; mouse_status || rc=1
+  echo; echo "${Y}== 开机默认 ==${N}"; "$REPO/gaming-mode/boot-default.sh" status
+  echo
+  if ((rc)); then echo "${R}有检查没通过，看上面标 FAIL / ✗ / ! 的项${N}"; else echo "${G}全部通过${N}"; fi
+  return $rc
+}
+
+cmd=${1:-}
+[[ $# -gt 0 ]] && shift
+case "$cmd" in
+  ""|-h|--help|help) cmd_help "${1:-}"; exit 0 ;;
+esac
+# oml <命令> -h / --help
+if [[ ${1:-} == -h || ${1:-} == --help ]] && [[ $cmd != install ]]; then
+  cmd_help "$cmd"; exit 0
+fi
+
+case "$cmd" in
+  bootstrap) run "$REPO/bootstrap.sh" "$@" ;;
+  user)      run "$REPO/install-user.sh" "$@" ;;
+  install)
+    m=${1:-}
+    [[ -z $m || $m == -h || $m == --help ]] && { cmd_help install; exit 0; }
+    shift
+    case "$m" in mouse) m=mouse-buttons ;; gaming) m=gaming-mode ;; esac
+    [[ -n ${MODULES[$m]:-} ]] || die "没有模块 $m（oml install 列出全部）"
+    run "$REPO/${MODULES[$m]}" "$@" ;;
+  rebuild) nixos_only rebuild; run ohmylinux-rebuild "$@" ;;
+  update)  run "$REPO/user-apps/bin/user-apps-up" "$@" ;;
+  backup)  run "$REPO/extras/backup.sh" "$@" ;;
+  check)   run "$REPO/check.sh" "$@" ;;
+  pack-usb) run "$REPO/extras/pack-usb.sh" "$@" ;;
+  doctor)  doctor ;;
+  boot)    run "$REPO/gaming-mode/boot-default.sh" "${@:-status}" ;;
+  session)
+    case "${1:-}" in
+      hyprland|kde|gaming) ;;
+      "") die "要切到哪个会话？oml session hyprland|kde|gaming" ;;
+      *) die "不认识的会话 $1（hyprland|kde|gaming）" ;;
+    esac
+    run "$REPO/hyprland/bin/hypr-session-switch" "$1" || die "切换失败：session-switch 装好了吗？（oml help session）" ;;
+  gpu)     nixos_only gpu; run ohmylinux-gpu "$@" ;;
+  layout)  run "$REPO/hyprland/bin/hypr-display-layout" "$@" ;;
+  mouse)
+    case "${1:-install}" in
+      install)   run "$REPO/mouse-buttons/install.sh" ;;
+      uninstall) run "$REPO/mouse-buttons/install.sh" --uninstall ;;
+      status)    mouse_status ;;
+      *) die "oml mouse [install|uninstall|status]" ;;
+    esac ;;
+  *) die "没有命令 $cmd，运行 oml 看全部命令" ;;
+esac

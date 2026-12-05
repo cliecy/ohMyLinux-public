@@ -1,6 +1,6 @@
 # ohMyLinux
 
-一套 **Hyprland + KDE Plasma 6 双桌面共存** 的 Linux 桌面配置，同时支持 **Kubuntu / Ubuntu** 和 **NixOS**，两者功能对等，脚本运行时自动识别系统。
+一套 **Hyprland + KDE Plasma 6 双桌面共存** 的 Linux 桌面配置，采用**三层解耦架构**（NixOS 声明式系统层作为第一公民标杆 + 发行版无关的用户层与通用系统规则 + 可插拔 FHS 发行版适配层 `distros/`，当前内置 `ubuntu`，未来可按需扩展 Fedora / Arch），脚本运行时自动识别系统。
 
 - **默认只装桌面本身**：Hyprland + Waybar + 通知中心 + 弹出面板 + 快捷键脚本、zsh + powerlevel10k、中文字体和 fcitx5 中文输入法。不预装任何第三方应用。
 - **其余都由你选**：浏览器、终端、输入法引擎、游戏模式、额外软件……写在一份本地配置 `ohmylinux.toml` 里，不进 Git。
@@ -43,29 +43,45 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 
 改完重跑 `./bootstrap.sh`（幂等）即可生效，NixOS 上也可以直接用 `ohmylinux-rebuild`。
 
-## 日常命令
+## 日常命令：`oml`
+
+仓库根目录的 `oml` 是所有脚本的统一入口（`./install-user.sh` 会把它链接到 `~/.local/bin/oml`）。运行 `oml` 看全部命令，`oml help <命令>` 看详细说明。它只做分发，各模块脚本照样可以直接跑。
 
 | 操作 | 命令 |
 |---|---|
-| 只刷新用户层软链接与配置（不需要 sudo） | `./install-user.sh` |
-| 按 `[input]` 重新生成输入法组 | `./install-user.sh --refresh-fcitx5` |
-| 提交前自检 | `./check.sh`（`--install-hook` 装成 pre-commit 钩子） |
-| 升级已装的自更新 CLI | `user-apps-up` |
-| （NixOS）应用系统配置 / 切换显卡档位 | `ohmylinux-rebuild`、`ohmylinux-gpu status` |
-| （NixOS）只求值、看构建计划，不切换系统 | `ohmylinux-rebuild dry-build` |
+| 从头一键安装（Kubuntu / NixOS 通用） | `oml bootstrap`（参数同 `./bootstrap.sh`，加 sudo） |
+| 只刷新用户层软链接与配置（免 sudo） | `oml user` |
+| 按 `[input]` 重新生成输入法组 | `oml user --refresh-fcitx5` |
+| 单独装一个模块 | `oml install <模块>`，如 `oml install kde --check`；`oml install` 列出全部 |
+| 所有只读检查一次跑完 | `oml doctor` |
+| 提交前自检 | `oml check`（`--install-hook` 装成 pre-commit 钩子） |
+| 升级已装的自更新 CLI 与绿色软件 | `oml update` |
+| 备份本机配置到仓库外 | `oml backup` |
+| 把仓库连同配置打包到 U 盘 | `oml pack-usb` |
+| 开机默认进 Gaming Mode 还是 SDDM | `oml boot gaming` / `oml boot desktop`；`oml boot` 看当前 |
+| 立刻切换会话 | `oml session hyprland\|kde\|gaming` |
+| Hyprland 显示器排布 | `oml layout`（图形界面）、`oml layout --reset`（回到手写默认） |
+| 鼠标侧键 | `oml mouse`（安装 / 更新）、`oml mouse status` |
+| （NixOS）应用系统配置 / 切换显卡档位 | `oml rebuild`、`oml gpu`（`oml gpu amd`、`oml gpu nvidia --switch`……） |
+| （NixOS）更新锁定的软件源并应用 | `nix flake update --flake <仓库路径> && oml rebuild` |
+| （NixOS）只求值、看构建计划，不切换系统 | `oml rebuild dry-build` |
 
 ## 目录
 
 - [`hyprland/`](hyprland/README.md)：Hyprland（Lua 配置）、Waybar、Swaync、GTK3 弹出面板、快捷键脚本、看门狗。配置以软链接指回仓库，笔记本、单屏、多屏都能自适应。
+- [`terminal/`](terminal/README.md)：Alacritty、Ghostty 与 btop 配置（纯静态配置软链回仓库，`btop.conf` 首次拷贝防污染工作区）。
+- [`fcitx5/`](fcitx5/README.md)：Fcitx5 与 Rime 用户层配置（按 `ohmylinux.toml` `[input]` 自动生成输入法组）。
 - [`zsh/`](zsh/README.md)：zsh + oh-my-zsh + powerlevel10k。
+- [`git-auth/`](git-auth/README.md)：可选模块，配置 git 通过 `gh` 取 GitHub 凭据，并防止 SSH 下被锁着的 KWallet 卡住；`./git-auth/install.sh --check` 自检。
 - [`kde/`](kde/README.md)：KDE Plasma 6 的用户层配置：Fcitx 5 输入法、鼠标侧键在 KDE 里的功能、Plasma 启动时清掉 Hyprland 残留的环境变量；`./kde/install.sh --check` 自检。
 - [`screen-share/`](screen-share/README.md)：让 Chrome、Zoom 等程序在 Hyprland 和 KDE 里都能稳定共享屏幕的用户层修补；`./screen-share/install.sh --check` 自检。
 - [`session-switch/`](session-switch/README.md)：从 Hyprland 一键免密切换到 KDE Plasma 或 Steam 游戏模式。
 - [`gaming-mode/`](gaming-mode/README.md)：Steam 游戏模式登录会话（gamescope），对应 `features.gaming`。
 - [`mouse-buttons/`](mouse-buttons/README.md)：带侧键鼠标的通用映射（前侧键 Super+Tab，后侧键按住即 Super），自动识别鼠标，对应 `features.mouse_buttons`。
 - [`user-apps/`](user-apps/README.md)：`portable-install`（把绿色软件归位到 `~/.local/opt`）与 `user-apps-up`。
-- [`nixos/`](nixos/INSTALL.md)：NixOS 系统模块。
-- `templates/`：终端、输入法和系统优化的模板文件。
+- [`nixos/`](nixos/INSTALL.md)：NixOS 声明式系统模块（第一公民 / 功能上限标杆）。
+- [`distros/`](distros/README.md)：可插拔 FHS 发行版系统层适配（当前含 `ubuntu/`，未来可按需新增 `fedora/`、`arch/`）。
+- `system/`：硬件无关的通用 `/etc` 规则（zram、sysctl、powercap udev、sshd 加固），供各 FHS 发行版复用。
 - `extras/`：可选脚本，安装不依赖它们。`backup.sh` 把本机配置和软件清单备份到仓库外的目录（默认 `~/ohmylinux-backup`）；`pack-usb.sh` 把仓库连同 `ohmylinux.toml` 和本机笔记打成离线包，方便拷进 U 盘。
 
 ## 想把它变成自己的配置仓库

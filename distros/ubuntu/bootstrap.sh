@@ -97,7 +97,7 @@ setup_ssh_server() {
   # 仅当当前用户已配置公钥时才写入禁用密码登录的加固，防止新机器尚未传密钥时锁死 SSH
   # OpenSSH 采用 first-match-wins，前缀 10- 确保优先于 50-cloud-init.conf 等系统默认文件
   if [[ -s "$HOME/.ssh/authorized_keys" ]]; then
-    run_cmd sudo install -D -m 644 "$REPO/templates/etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf" /etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf
+    run_cmd sudo install -D -m 644 "$REPO/system/etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf" /etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf
     run_cmd sudo rm -f /etc/ssh/sshd_config.d/99-hardening.conf
     run_cmd sudo install -d -m 755 /run/sshd
     run_cmd sudo sshd -t
@@ -138,7 +138,7 @@ install_nvidia_driver() {
   run_cmd sudo ubuntu-drivers install || echo "警告：NVIDIA 驱动安装失败，可稍后手动运行 sudo ubuntu-drivers install" >&2
 }
 
-bootstrap_kubuntu() {
+bootstrap_distro() {
   [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0（需要提权处脚本内部会调用 sudo）" >&2; exit 1; }
   [[ "${OHMYLINUX_SKIP_VERSION_CHECK:-0}" == 1 ]] || check_ubuntu_version
 
@@ -199,10 +199,10 @@ bootstrap_kubuntu() {
 
   echo
   echo "=== [4/6] 硬件无关的系统优化 ==="
-  run_cmd sudo install -D -m 644 "$REPO/templates/etc/systemd/zram-generator.conf" /etc/systemd/zram-generator.conf
-  run_cmd sudo install -D -m 644 "$REPO/templates/etc/sysctl.d/99-zram-swappiness.conf" /etc/sysctl.d/99-zram-swappiness.conf
+  run_cmd sudo install -D -m 644 "$REPO/system/etc/systemd/zram-generator.conf" /etc/systemd/zram-generator.conf
+  run_cmd sudo install -D -m 644 "$REPO/system/etc/sysctl.d/99-zram-swappiness.conf" /etc/sysctl.d/99-zram-swappiness.conf
   # 允许 ~/.local/opt 下的绿色版 Electron 应用正常启用 Chromium 命名空间沙盒
-  run_cmd sudo install -D -m 644 "$REPO/templates/etc/sysctl.d/20-apparmor.conf" /etc/sysctl.d/20-apparmor.conf
+  run_cmd sudo install -D -m 644 "$REPO/distros/ubuntu/etc/sysctl.d/20-apparmor.conf" /etc/sysctl.d/20-apparmor.conf
   run_cmd sudo sysctl --system >/dev/null 2>&1 || true
 
   # 确保加载 i2c-dev 内核模块，供 ddcutil 控制外接显示器硬件亮度与输入源（Hyprland 里 Super+Alt+D）
@@ -215,7 +215,7 @@ bootstrap_kubuntu() {
     fi
   fi
   if [[ -e /sys/class/powercap/intel-rapl:0 ]]; then
-    run_cmd sudo install -D -m 644 "$REPO/templates/etc/udev/rules.d/99-powercap.rules" /etc/udev/rules.d/99-powercap.rules
+    run_cmd sudo install -D -m 644 "$REPO/system/etc/udev/rules.d/99-powercap.rules" /etc/udev/rules.d/99-powercap.rules
   fi
 
   run_cmd ./session-switch/install.sh

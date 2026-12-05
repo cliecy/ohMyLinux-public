@@ -28,9 +28,9 @@ case "${1:-}" in
 esac
 
 # XWayland 程序的输入法变量，Hyprland 里也要用，不依赖 KDE 是否装好
-if [[ $MODE == install && -f "$REPO/templates/config/environment.d/90-fcitx5.conf" ]]; then
+if [[ $MODE == install && -f "$REPO/fcitx5/environment.d/90-fcitx5.conf" ]]; then
   mkdir -p "$CONF/environment.d"
-  cp -a "$REPO/templates/config/environment.d/90-fcitx5.conf" "$CONF/environment.d/90-fcitx5.conf"
+  cp -a "$REPO/fcitx5/environment.d/90-fcitx5.conf" "$CONF/environment.d/90-fcitx5.conf"
 fi
 
 if ! command -v kwriteconfig6 >/dev/null || ! command -v kreadconfig6 >/dev/null; then
