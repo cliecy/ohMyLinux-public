@@ -23,11 +23,20 @@ install_available_pacman() {
   fi
 }
 
+install_wetypex() {
+  if pacman -Q fcitx5-wetypex >/dev/null 2>&1; then
+    echo "==> 微信输入法 (fcitx5-wetypex) 已安装"
+    return
+  fi
+  install_wetypex_release '/fcitx5-wetypex-[^/]*-x86_64[.]pkg[.]tar[.]zst$' sudo pacman -U --needed --noconfirm
+}
+
 bootstrap_distro() {
   [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0（需要提权处脚本内部会调用 sudo）" >&2; exit 1; }
 
-  echo "=== [1/6] 同步 pacman 软件包数据库 ==="
-  run_cmd sudo pacman -Sy --noconfirm
+  echo "=== [1/6] 同步 pacman 软件包数据库并升级系统 ==="
+  # Arch 不支持部分升级：只 -Sy 刷新数据库再 -S 装包，新包可能依赖比本机更新的库而装坏系统
+  run_cmd sudo pacman -Syu --noconfirm
 
   echo
   echo "=== [2/6] 安装桌面环境必需的软件包 ==="
@@ -53,9 +62,7 @@ bootstrap_distro() {
   cfg_true input.rime && PKGS_IME+=(fcitx5-rime librime)
   cfg_true input.mozc && PKGS_IME+=(fcitx5-mozc)
   install_available_pacman "输入法" "${PKGS_IME[@]}"
-  if cfg_true input.wetype; then
-    echo "提示：Arch 上微信输入法（fcitx5-wetypex）位于 AUR，请按需用 yay / paru 安装。"
-  fi
+  cfg_true input.wetype && install_wetypex
 
   echo
   echo "=== [3/6] 安装 ohmylinux.toml 勾选的功能与额外软件 ==="

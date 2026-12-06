@@ -24,13 +24,22 @@ install_available_dnf() {
   fi
 }
 
+install_wetypex() {
+  if rpm -q fcitx5-wetypex >/dev/null 2>&1; then
+    echo "==> 微信输入法 (fcitx5-wetypex) 已安装"
+    return
+  fi
+  install_wetypex_release '/fcitx5-wetypex-[^/]*[.]x86_64[.]rpm$' sudo dnf install -y
+}
+
 bootstrap_distro() {
   [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0（需要提权处脚本内部会调用 sudo）" >&2; exit 1; }
 
   echo "=== [1/6] 准备 Fedora 软件源与 COPR ==="
   run_cmd sudo dnf install -y dnf5-plugins || true
   # Fedora 官方源没有 Hyprland；solopasha/hyprland 停在 0.49（只到 Fedora 41），改用仍在维护的 sdegler/hyprland
-  local -a coprs=(sdegler/hyprland)
+  # swayosd 和 nwg-displays 也不在官方源：分别用上游作者和 Fedora 打包者维护的 COPR
+  local -a coprs=(sdegler/hyprland erikreider/swayosd yselkowitz/nwg-shell)
   cfg_true features.mouse_buttons && coprs+=(alternateved/keyd)
   [[ "$(cfg_get desktop.terminal)" == "ghostty" ]] && coprs+=(scottames/ghostty)
   local copr
@@ -63,6 +72,7 @@ bootstrap_distro() {
   cfg_true input.rime && PKGS_IME+=(fcitx5-rime)
   cfg_true input.mozc && PKGS_IME+=(fcitx5-mozc)
   install_available_dnf "输入法" "${PKGS_IME[@]}"
+  cfg_true input.wetype && install_wetypex
 
   echo
   echo "=== [3/6] 安装 ohmylinux.toml 勾选的功能与额外软件 ==="
@@ -71,6 +81,7 @@ bootstrap_distro() {
   cfg_true features.mouse_buttons && extra+=(keyd)
   cfg_true features.virtualisation && extra+=(podman distrobox virt-manager)
   cfg_true features.tailscale && extra+=(tailscale)
+  [[ -n "$(cfg_get features.zerotier_networks)" ]] && extra+=(zerotier-one)
   (( WITH_GAMING )) && extra+=(steam gamescope mangohud)
   [[ -n "$(cfg_get packages.flatpak)" ]] && extra+=(flatpak)
 

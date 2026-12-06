@@ -20,7 +20,8 @@ ethernet.wake-on-lan=64
 EOF
   sudo chmod 644 /etc/NetworkManager/conf.d/90-wake-on-lan.conf
   if command -v nmcli >/dev/null 2>&1; then
-    nmcli -t -f UUID,TYPE con show 2>/dev/null | awk -F: '$2=="802-3-ethernet"{print $1}' | while read -r uuid; do
+    # NetworkManager 没在运行时 nmcli 会失败，pipefail 下不能让它中断整个脚本
+    { nmcli -t -f UUID,TYPE con show 2>/dev/null || true; } | awk -F: '$2=="802-3-ethernet"{print $1}' | while read -r uuid; do
       [[ -n "$uuid" ]] && nmcli con mod "$uuid" 802-3-ethernet.wake-on-lan magic 2>/dev/null || true
     done
     sudo systemctl reload NetworkManager 2>/dev/null || true
@@ -83,7 +84,10 @@ setup_ssh_hardening_common() {
   local ssh_unit="${1:-sshd.service}"
   if [[ -s "$HOME/.ssh/authorized_keys" ]]; then
     run_cmd sudo install -D -m 644 "$REPO/system/etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf" /etc/ssh/sshd_config.d/10-ohmylinux-hardening.conf
-    if command -v sshd >/dev/null 2>&1; then
+    # Arch / Fedora 的 openssh 包不生成主机密钥（要等 sshd 首次启动），没有密钥时 sshd -t 直接失败；
+    # sshd 在 /usr/sbin 时普通用户的 PATH 里也找不到，所以按路径判断是否装了
+    if [[ -x /usr/sbin/sshd || -x /usr/bin/sshd ]]; then
+      run_cmd sudo ssh-keygen -A
       run_cmd sudo sshd -t
     fi
     run_cmd sudo systemctl enable --now "$ssh_unit" 2>/dev/null || true
@@ -95,6 +99,32 @@ setup_ssh_hardening_common() {
   fi
 }
 
+# 与 NixOS 的 services.zerotierone.joinNetworks 对齐：不光启用服务，还要加入 features.zerotier_networks 里的网络
+join_zerotier_networks() {
+  local -a nets=()
+  mapfile -t nets < <(cfg_get features.zerotier_networks | awk 'NF')
+  (( ${#nets[@]} )) || return 0
+  if ! systemctl list-unit-files zerotier-one.service >/dev/null 2>&1 || [[ ! -x /usr/sbin/zerotier-cli && ! -x /usr/bin/zerotier-cli ]]; then
+    echo "提示：没有装上 ZeroTier，未加入 features.zerotier_networks 里的网络（装好后重跑 ./bootstrap.sh）"
+    return 0
+  fi
+  run_cmd sudo systemctl enable --now zerotier-one.service || true
+  if (( ! DRY_RUN )); then
+    # 服务刚启动时控制端口还没就绪，zerotier-cli 会直接失败
+    local _
+    for _ in $(seq 20); do sudo zerotier-cli info >/dev/null 2>&1 && break; sleep 1; done
+  fi
+  local net
+  for net in "${nets[@]}"; do
+    if [[ ! $net =~ ^[0-9a-fA-F]{16}$ ]]; then
+      echo "警告：ZeroTier 网络 ID 应为 16 位十六进制，已跳过：$net" >&2
+      continue
+    fi
+    echo "==> 加入 ZeroTier 网络 $net"
+    run_cmd sudo zerotier-cli join "$net" || echo "警告：加入 ZeroTier 网络 $net 失败，可稍后手动 sudo zerotier-cli join $net" >&2
+  done
+}
+
 finish_public_fhs_bootstrap() {
   echo
   echo "=== [5/6] ohmylinux.toml 里开启的可选模块 ==="
@@ -103,13 +133,41 @@ finish_public_fhs_bootstrap() {
   if cfg_true features.tailscale && systemctl list-unit-files tailscaled.service >/dev/null 2>&1; then
     run_cmd sudo systemctl enable --now tailscaled.service 2>/dev/null || true
   fi
-  if [[ -n "$(cfg_get features.zerotier_networks)" ]] && systemctl list-unit-files zerotier-one.service >/dev/null 2>&1; then
-    run_cmd sudo systemctl enable --now zerotier-one.service 2>/dev/null || true
-  fi
+  join_zerotier_networks
   (( WITH_GAMING )) && run_cmd ./gaming-mode/install.sh
   run_cmd sudo udevadm control --reload-rules 2>/dev/null || true
 
   echo
   echo "=== [6/6] 部署用户层配置与软链接 ==="
   run_cmd ./install-user.sh
+}
+
+# 微信输入法（panxuc/fcitx5-wetypex）：上游 Release 同时提供 .deb、.rpm 和 Arch 包，各发行版挑自己那份装。
+#   $1  资产文件名的正则（不要匹配到 -legacy 版：那是给老发行版的，依赖 libssl1.1，新系统装不上）
+#   其余参数为安装命令，下载好的包路径追加在最后
+install_wetypex_release() {
+  local asset_re="$1"; shift
+  [[ "$(uname -m)" == x86_64 ]] || return 0
+  echo "==> 拉取并安装微信输入法 (panxuc/fcitx5-wetypex) ..."
+  if (( DRY_RUN )); then
+    echo "[dry-run] download latest fcitx5-wetypex release asset, then: $* <包>"
+    return 0
+  fi
+  local url tmp_dir pkg
+  url="$(curl -fsSL --connect-timeout 15 https://api.github.com/repos/panxuc/fcitx5-wetypex/releases/latest 2>/dev/null \
+    | jq -r --arg re "$asset_re" '.assets[]?.browser_download_url | select(test($re))' | head -n1 || true)"
+  if [[ -z "$url" || "$url" != https://github.com/panxuc/fcitx5-wetypex/releases/download/* ]]; then
+    echo "警告：未能获取合法的 fcitx5-wetypex 下载地址，将自动使用雾凇拼音作为默认输入法" >&2
+    return 0
+  fi
+  tmp_dir="$(mktemp -d)"
+  pkg="$tmp_dir/${url##*/}"
+  if curl -fL --connect-timeout 15 --max-time 300 -o "$pkg" "$url"; then
+    # apt 以 _apt 用户读本地包，目录和文件都要可读
+    chmod 755 "$tmp_dir"; chmod 644 "$pkg"
+    "$@" "$pkg" || echo "警告：fcitx5-wetypex 安装失败，将自动使用雾凇拼音作为默认输入法" >&2
+  else
+    echo "警告：下载 fcitx5-wetypex 失败，将自动使用雾凇拼音作为默认输入法" >&2
+  fi
+  rm -rf -- "$tmp_dir"
 }

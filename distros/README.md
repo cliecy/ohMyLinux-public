@@ -11,7 +11,7 @@ NixOS 通过仓库根目录的 `flake.nix` + `nixos/` 声明式管理整个系�
 |---|---|---|
 | `ubuntu/` | Ubuntu / Kubuntu / Debian 系 | APT 装包、NVIDIA 驱动探测、AppArmor 沙盒放行 |
 | `arch/` | Arch Linux / CachyOS / EndeavourOS / Manjaro 等 | `pacman` 官方源装包，读取 `packages.pacman` 与 `packages.flatpak` |
-| `fedora/` | Fedora / Nobara / Ultramarine 等 | `dnf` 装包 + 启用 COPR：Hyprland 用 `sdegler/hyprland`（官方源没有 Hyprland），按需启用 keyd、Ghostty；读取 `packages.dnf` 与 `packages.flatpak` |
+| `fedora/` | Fedora / Nobara / Ultramarine 等 | `dnf` 装包 + 启用 COPR：Hyprland 用 `sdegler/hyprland`（官方源没有 Hyprland），SwayOSD 用 `erikreider/swayosd`，nwg-displays 用 `yselkowitz/nwg-shell`，按需启用 keyd、Ghostty；读取 `packages.dnf` 与 `packages.flatpak` |
 
 各发行版共享 `distros/common.sh`。
 

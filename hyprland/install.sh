@@ -39,8 +39,11 @@ NEEDED=(
 )
 missing=()
 for c in "${NEEDED[@]}"; do command -v "$c" >/dev/null || missing+=("$c"); done
-command -v qdbus6 >/dev/null || command -v qdbus >/dev/null || missing+=(qdbus6)
-[[ -x /run/current-system/sw/libexec/hyprpolkitagent || -x /usr/libexec/hyprpolkitagent ]] || missing+=(hyprpolkitagent)
+# Fedora 的 qt6-qttools 只提供 qdbus-qt6
+command -v qdbus6 >/dev/null || command -v qdbus-qt6 >/dev/null || command -v qdbus >/dev/null || missing+=(qdbus6)
+# Arch 把它装在 /usr/lib/hyprpolkitagent/ 下，Ubuntu / Fedora 在 /usr/libexec（conf/autostart.lua 按同样顺序找）
+[[ -x /run/current-system/sw/libexec/hyprpolkitagent || -x /usr/libexec/hyprpolkitagent \
+   || -x /usr/lib/hyprpolkitagent/hyprpolkitagent ]] || missing+=(hyprpolkitagent)
 PY_CHECK=python3
 [[ -x /etc/ohmylinux/hyprpanel-python ]] && PY_CHECK=/etc/ohmylinux/hyprpanel-python
 "$PY_CHECK" -c 'import gi; gi.require_version("GtkLayerShell", "0.1")' 2>/dev/null || missing+=("Python GtkLayerShell 绑定")
@@ -54,7 +57,8 @@ if ((${#missing[@]})); then
 fi
 # 配置是 Lua 版（hyprland.lua），Hyprland 0.56 起才认；更老的版本找不到 hyprland.conf 会自己生成一份默认配置
 if command -v Hyprland >/dev/null; then
-  hypr_ver=$(Hyprland --version 2>/dev/null | sed -nE '1s/^Hyprland ([0-9]+)\.([0-9]+).*/\1 \2/p')
+  # 只是版本提示：Hyprland 跑不起来（如容器里不让执行带 file capability 的程序）时不能让 pipefail 中断安装
+  hypr_ver=$(Hyprland --version 2>/dev/null | sed -nE '1s/^Hyprland ([0-9]+)\.([0-9]+).*/\1 \2/p' || true)
   if [[ -n $hypr_ver ]] && read -r hv_major hv_minor <<<"$hypr_ver" && (( hv_major == 0 && hv_minor < 56 )); then
     echo "警告：Hyprland 是 0.$hv_minor，本仓库的配置是 Lua 版（hyprland.lua），需要 0.56 以上；" >&2
     echo "      NixOS 需 26.11 及以后（先运行 ohmylinux-rebuild）；Ubuntu 需 26.10 及以后，Arch 更新到最新，Fedora 用 ./bootstrap.sh 启用的 sdegler/hyprland 源" >&2

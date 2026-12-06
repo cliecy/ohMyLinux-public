@@ -68,8 +68,12 @@ if [[ "$(basename "$CURRENT_SHELL")" != "zsh" ]]; then
       fi
     done
     if [[ -n "$ZSH_BIN" ]]; then
-      chsh -s "$ZSH_BIN"
-      echo "登录 shell 已换成 $ZSH_BIN，重新登录后所有地方生效；新开的终端窗口现在就是 zsh。"
+      # chsh 要输入当前用户密码：非交互终端、没装 chsh（Fedora 最小安装缺 util-linux-user）或取消输入时只提示，不中断安装
+      if [[ -t 0 ]] && command -v chsh >/dev/null 2>&1 && chsh -s "$ZSH_BIN"; then
+        echo "登录 shell 已换成 $ZSH_BIN，重新登录后所有地方生效；新开的终端窗口现在就是 zsh。"
+      else
+        echo "提示：未能自动切换登录 shell，请手动运行：sudo usermod -s $ZSH_BIN $ME" >&2
+      fi
     else
       echo "未在 /etc/shells 中找到可用 zsh，请手动检查 /etc/shells 后运行 chsh。" >&2
     fi

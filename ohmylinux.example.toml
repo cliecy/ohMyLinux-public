@@ -27,7 +27,7 @@ editor = ""
 [input]
 # fcitx5 中文拼音（fcitx5-chinese-addons）总会安装，下面是额外的输入法引擎
 rime = true          # 雾凇拼音 rime-ice
-wetype = false       # 微信输入法（fcitx5-wetypex，非官方适配，运行时会下载微信输入法原版组件）
+wetype = false       # 微信输入法（fcitx5-wetypex，非官方适配；装好后要自己运行 fcitx5-wetypex-setup --download --accept-upstream-license 下载原版组件，再 ./fcitx5/install.sh --refresh-fcitx5 加进输入法组）
 mozc = false         # 日语输入法 Mozc
 rime_gram = false    # 给雾凇拼音下载约 386MB 的万象语言模型（需 rime = true）
 

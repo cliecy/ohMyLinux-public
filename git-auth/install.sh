@@ -53,7 +53,7 @@ if ! command -v gh >/dev/null; then
   if [[ -e /etc/NIXOS ]]; then
     echo "  NixOS：在 ohmylinux.toml 的 [packages] nix 中加入 \"gh\"，跑一次 ./bootstrap.sh 或 ohmylinux-rebuild" >&2
   else
-    echo "  其他发行版：./bootstrap.sh 会装（Ubuntu、Fedora 的包名是 gh，Arch 是 github-cli），装好后重跑 ./install-user.sh" >&2
+    echo "  其他发行版：在 ohmylinux.toml 的 [packages] 里加上它（apt / dnf 写 \"gh\"，pacman 写 \"github-cli\"），重跑 ./bootstrap.sh" >&2
   fi
   [[ $MODE == check ]] && exit 1
   exit 0

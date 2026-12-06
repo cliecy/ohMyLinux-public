@@ -77,7 +77,12 @@ echo "=== [3/8] zsh + oh-my-zsh + powerlevel10k ==="
 
 echo
 echo "=== [4/8] 用户态软件工具（portable-install / user-apps-up）==="
-./user-apps/install.sh
+USER_APPS_FAILED=0
+if ! ./user-apps/install.sh; then
+  # 用户态软件（下载、distrobox 等）出错不应拦住后面的输入法、终端、KDE 配置；最后再统一报错
+  echo "警告：user-apps 有步骤失败（见上面的输出），其余用户层配置继续部署" >&2
+  USER_APPS_FAILED=1
+fi
 
 # 统一入口 oml（各模块脚本的总开关）
 ln -sfn "$REPO/oml" "$HOME/.local/bin/oml"
@@ -114,10 +119,14 @@ if [[ ! -e /etc/NIXOS ]] && command -v fc-list >/dev/null 2>&1; then
     if curl -fsSL --connect-timeout 15 -o "$tmp_font/0xProto.tar.xz" \
          "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/0xProto.tar.xz"; then
       mkdir -p "$DATA/fonts/0xProto"
-      tar -xf "$tmp_font/0xProto.tar.xz" -C "$DATA/fonts/0xProto" --wildcards '*.ttf' '*.otf' 2>/dev/null \
-        || tar -xf "$tmp_font/0xProto.tar.xz" -C "$DATA/fonts/0xProto"
-      fc-cache -f "$DATA/fonts/0xProto" >/dev/null 2>&1 || true
-      echo "已安装 0xProto Nerd Font"
+      # .tar.xz 要靠系统的 xz 解压（Ubuntu 最小安装可能没有 xz-utils）；解不开只提示，不中断后面的配置
+      if tar -xf "$tmp_font/0xProto.tar.xz" -C "$DATA/fonts/0xProto" --wildcards '*.ttf' '*.otf' 2>/dev/null \
+         || tar -xf "$tmp_font/0xProto.tar.xz" -C "$DATA/fonts/0xProto"; then
+        fc-cache -f "$DATA/fonts/0xProto" >/dev/null 2>&1 || true
+        echo "已安装 0xProto Nerd Font"
+      else
+        echo "警告：解压 0xProto Nerd Font 失败（缺 xz？装好后重跑 ./install-user.sh）" >&2
+      fi
     else
       echo "警告：下载 0xProto Nerd Font 失败（稍后可重跑 ./install-user.sh）" >&2
     fi
@@ -148,4 +157,8 @@ fi
 
 
 echo
+if (( USER_APPS_FAILED )); then
+  echo "用户级配置已部署，但 user-apps 有步骤失败，修好后重跑 ./user-apps/install.sh（或 ./install-user.sh）" >&2
+  exit 1
+fi
 echo "用户级配置全部就绪。"

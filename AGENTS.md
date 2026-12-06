@@ -49,7 +49,7 @@ ohMyLinux 是一套 Hyprland + KDE Plasma 6 双桌面共存的配置，采用**�
 有提问工具（如 AskUserQuestion）就用；没有就在对话里逐组问。每组给出建议默认值，用户说「默认」就用默认。**不要替用户做选择。**
 
 1. **语言与时区**（只对 NixOS 生效）：界面语言（`zh_CN.UTF-8` / `en_US.UTF-8` / ……）、时区（探测值）
-2. **输入法**：雾凇拼音 rime-ice（默认开）、微信输入法 WeTypeX（非官方适配，默认关）、日语 Mozc（默认关），以及要不要下载约 386MB 的万象语言模型
+2. **输入法**：雾凇拼音 rime-ice（默认开）、微信输入法 WeTypeX（非官方适配，默认关；开启后用户要自己运行 `fcitx5-wetypex-setup --download --accept-upstream-license` 准备原版运行时，再 `./fcitx5/install.sh --refresh-fcitx5`）、日语 Mozc（默认关），以及要不要下载约 386MB 的万象语言模型
 3. **默认程序**：终端（alacritty / ghostty / kitty / konsole）、浏览器、文件管理器、编辑器。选了浏览器或编辑器的话，**把对应的软件包也加进第 5 组**（命令名和包名可能不同，比如 Ubuntu 上的 `google-chrome-stable` 需要第三方源，要先告诉用户）
 4. **可选功能**（默认全关，逐个说清楚是干什么的）：`gaming` Steam 游戏模式、`mouse_buttons` 鼠标侧键（前侧键 = Super+Tab，后侧键按住 = Super；识别到带侧键的鼠标时推荐开启）、`wake_on_lan`、`ssh_server`、`tailscale`、`zerotier_networks`、`virtualisation`
 5. **额外软件**：问用户还想装哪些应用。NixOS 写进 `packages.nix`，名字必须是 nixpkgs 属性名，没把握时到 search.nixos.org 核实；Ubuntu / Arch / Fedora 分别写进 `packages.apt` / `packages.pacman` / `packages.dnf`；Flathub 应用写进 `packages.flatpak`（所有系统都支持）

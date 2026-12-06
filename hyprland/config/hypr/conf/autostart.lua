@@ -21,7 +21,7 @@ local START = {
   -- KDE runs this via XDG autostart; Hyprland doesn't, so do it here.
   [[sh -c 'for x in /run/current-system/sw/libexec/pam_kwallet_init /usr/share/libpam-kwallet-common/pam_kwallet_init; do [ -x "$x" ] && exec "$x"; done']],
 
-  [[sh -c 'for x in /run/current-system/sw/libexec/hyprpolkitagent /usr/libexec/hyprpolkitagent; do [ -x "$x" ] && exec "$x"; done']],
+  [[sh -c 'for x in /run/current-system/sw/libexec/hyprpolkitagent /usr/libexec/hyprpolkitagent /usr/lib/hyprpolkitagent/hyprpolkitagent; do [ -x "$x" ] && exec "$x"; done']],
   "fcitx5 -d --replace",
   [[wl-paste --type text --watch sh -c 'wl-paste --list-types 2>/dev/null | grep -qxF x-kde-passwordManagerHint || cliphist store']],
   "wl-paste --type image --watch cliphist store",
@@ -47,7 +47,7 @@ local START = {
   "~/.local/bin/hypr-watchdog",
 
   -- kded6 也会在 Hyprland 里被 D-Bus 拉起，卸载 notificationhelper 模块避免跨会话崩溃弹窗；Plasma 不受影响。
-  [[sh -c 'sleep 8; q=$(command -v qdbus6 || command -v qdbus) && [ -n "$q" ] && "$q" org.kde.kded6 /kded org.kde.kded6.unloadModule kded_notificationhelper 2>/dev/null || true']],
+  [[sh -c 'sleep 8; q=$(command -v qdbus6 || command -v qdbus-qt6 || command -v qdbus) && [ -n "$q" ] && "$q" org.kde.kded6 /kded org.kde.kded6.unloadModule kded_notificationhelper 2>/dev/null || true']],
 }
 
 hl.on("hyprland.start", function()

@@ -1,5 +1,9 @@
 # shellcheck shell=bash disable=SC2154
 # 由 bootstrap.sh 在 Ubuntu / Kubuntu 及其他 Debian 系发行版上加载。没有完整测试，仅作示范（见 distros/README.md）。
+
+# shellcheck source=../common.sh
+source "$REPO/distros/common.sh"
+
 install_available_apt() {
   local label="$1"; shift
   local avail=() skipped=() pkg
@@ -25,24 +29,7 @@ install_wetypex() {
     return
   fi
   [[ "$(dpkg --print-architecture)" == "amd64" ]] || return 0
-  echo "==> 拉取并安装微信输入法 (panxuc/fcitx5-wetypex) ..."
-  if (( DRY_RUN )); then
-    echo "[dry-run] download & install latest fcitx5-wetypex amd64.deb"
-    return
-  fi
-  local url tmp_deb
-  url="$(curl -fsSL --connect-timeout 15 https://api.github.com/repos/panxuc/fcitx5-wetypex/releases/latest 2>/dev/null \
-    | jq -r '.assets[]?.browser_download_url | select(test("amd64\\.deb$"))' | head -n1 || true)"
-  if [[ -z "$url" || "$url" != https://github.com/panxuc/fcitx5-wetypex/releases/download/* ]]; then
-    echo "警告：未能获取合法的 fcitx5-wetypex 下载地址，将自动使用雾凇拼音作为默认输入法" >&2
-    return
-  fi
-  tmp_deb="$(mktemp --suffix=.deb)"
-  chmod 644 "$tmp_deb"
-  if curl -fL --connect-timeout 15 --max-time 180 -o "$tmp_deb" "$url"; then
-    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$tmp_deb" || true
-  fi
-  rm -f "$tmp_deb"
+  install_wetypex_release '/fcitx5-wetypex_[^/]*_amd64[.]deb$' sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y
 }
 
 install_flatpaks() {
@@ -159,7 +146,7 @@ bootstrap_distro() {
     qdbus-qt6 libnotify-bin x11-utils socat jq python3-gi gir1.2-gtklayershell-0.1
     kwalletmanager dconf-cli
   )
-  local PKGS_SHELL=(zsh git curl wget unzip fzf zoxide btop lazygit systemd-zram-generator)
+  local PKGS_SHELL=(zsh git curl wget unzip xz-utils fzf zoxide btop lazygit systemd-zram-generator)
   local PKGS_FONTS=(
     fonts-noto-cjk fonts-noto-color-emoji fonts-jetbrains-mono fonts-font-awesome
   )
@@ -180,6 +167,7 @@ bootstrap_distro() {
 
   (( WITH_GAMING )) && install_available_apt "Steam Gaming Mode" steam-installer gamescope mangohud mangoapp
   cfg_true features.virtualisation && install_available_apt "虚拟化" podman distrobox virt-manager
+  cfg_true features.mouse_buttons && install_available_apt "鼠标侧键" keyd
 
   echo
   echo "=== [3/6] ohmylinux.toml 里的额外软件 ==="
@@ -229,6 +217,8 @@ bootstrap_distro() {
   cfg_true features.mouse_buttons && run_cmd ./mouse-buttons/install.sh
   cfg_true features.wake_on_lan && setup_wake_on_lan
   cfg_true features.ssh_server && setup_ssh_server
+  # 按官方文档自行装好 ZeroTier 后重跑，会加入 features.zerotier_networks 里的网络
+  join_zerotier_networks
   (( WITH_GAMING )) && run_cmd ./gaming-mode/install.sh
   run_cmd sudo udevadm control --reload-rules || true
 

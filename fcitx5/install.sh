@@ -110,6 +110,14 @@ if [[ ! -f "$CONF/fcitx5/profile" ]] || (( REFRESH_FCITX5 )); then
     || [[ -f /usr/local/share/fcitx5/inputmethod/wetypex.conf ]] \
     || [[ -f /run/current-system/sw/share/fcitx5/inputmethod/wetypex.conf ]]; then
     has_wetypex=1
+    # 新版 fcitx5-wetypex 装好后还要由用户自己下载微信输入法原版运行时（并同意上游许可）才能打字；
+    # 运行时没就绪前不把它设为默认输入法，否则一登录就是一个打不出字的输入法
+    if command -v fcitx5-wetypex-setup >/dev/null 2>&1 && ! fcitx5-wetypex-setup --check >/dev/null 2>&1; then
+      has_wetypex=0
+      echo "提示：微信输入法已安装，但还没准备运行时，这次先不把它加进输入法组。准备好后重新生成："
+      echo "  fcitx5-wetypex-setup --download --accept-upstream-license"
+      echo "  ./fcitx5/install.sh --refresh-fcitx5"
+    fi
   fi
 
   # 输入法组：英文键盘 + 选中的引擎；默认引擎依次取 微信输入法 / 雾凇拼音 / 拼音
