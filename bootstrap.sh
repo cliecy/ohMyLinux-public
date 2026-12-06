@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ohMyLinux 一键从头恢复入口（Kubuntu / Ubuntu 与 NixOS 通用）。
+# ohMyLinux 一键从头恢复入口（NixOS 与 Ubuntu / Arch / Fedora 通用，后三者是示范性质的兼容适配）。
 # 用法见 ./bootstrap.sh --help。
 set -euo pipefail
 if [[ -n "${OHMYLINUX_CONFIG:-}" ]] && command -v realpath >/dev/null 2>&1; then

@@ -13,7 +13,7 @@
 
 ```bash
 ./install.sh --list       # 只看识别到了哪些鼠标，不改系统
-./install.sh              # 识别并写入映射（需要 sudo；Kubuntu 上会顺带装 keyd）
+./install.sh              # 识别并写入映射（需要 sudo；keyd 由 `./bootstrap.sh` 按发行版装好）
 ./install.sh --uninstall  # 删掉映射（keyd 保留）
 ```
 

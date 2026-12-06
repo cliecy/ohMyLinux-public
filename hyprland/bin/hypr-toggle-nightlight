@@ -3,7 +3,7 @@ if ! command -v hyprsunset >/dev/null; then
   if [ -e /etc/NIXOS ]; then
     notify-send "hyprsunset not installed" "见 nixos/modules/desktop.nix"
   else
-    notify-send "hyprsunset not installed" "sudo apt install hyprsunset"
+    notify-send "没装 hyprsunset" "先装上它（./bootstrap.sh 会装）"
   fi
   exit 1
 fi

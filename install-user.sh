@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 免 sudo 部署全部用户级软链接、终端配置、字体、KDE/Hyprland 共存项与输入法。
-# Kubuntu 与 NixOS 通用，可重复运行（幂等）。选择项来自 ohmylinux.toml（见 ohmylinux.example.toml）。
+# NixOS 与各 FHS 发行版通用，可重复运行（幂等）。选择项来自 ohmylinux.toml（见 ohmylinux.example.toml）。
 set -euo pipefail
 [[ $EUID -ne 0 ]] || { echo "请直接以普通用户运行 $0，不要加 sudo" >&2; exit 1; }
 if [[ -n "${OHMYLINUX_CONFIG:-}" ]] && command -v realpath >/dev/null 2>&1; then

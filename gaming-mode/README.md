@@ -35,7 +35,7 @@
 
 ## 安装
 
-推荐在 `ohmylinux.toml` 里设 `features.gaming = true` 后重跑 `./bootstrap.sh`，Steam 和会话会一起装好。以下是 Kubuntu 上的手动步骤。
+推荐在 `ohmylinux.toml` 里设 `features.gaming = true` 后重跑 `./bootstrap.sh`，Steam 和会话会一起装好。以下是 NixOS 以外的手动步骤。
 
 1. 确认 Steam 已在桌面里登录过。Ubuntu 的 Steam 数据在 `~/.steam/debian-installation`
    （不是 `~/.local/share/Steam`）。
@@ -113,6 +113,6 @@
 - 在 Hyprland 里按 `Super+Ctrl+Alt+Shift+G` 随时回 Gaming Mode
 - 开机时显示器没就绪会等它；Gaming Mode 反复起不来会自动进 Hyprland（见上面「出问题时」）
 - 从桌面注销、或在 Steam 里正常退出时回到登录界面，不会被反复拉回 Gaming Mode
-- 配置写在 `/etc/sddm.conf.d/zz-ohmylinux-autologin.conf`，Kubuntu 和 NixOS 一样。
+- 配置写在 `/etc/sddm.conf.d/zz-ohmylinux-autologin.conf`，各发行版和 NixOS 一样。
   NixOS 上不要改用 `services.displayManager.autoLogin`：它写进 `/etc/sddm.conf`，会盖掉
   session-switch 的一次性配置，「切换到桌面」就回不去了

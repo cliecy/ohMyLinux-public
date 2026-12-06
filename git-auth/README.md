@@ -1,6 +1,6 @@
 # git-auth
 
-让 git 通过 gh 拿 GitHub 凭据，并且只用 SSH 登录时也不卡住（Kubuntu 与 NixOS 通用，免 sudo）。`./install-user.sh` 第 3 步会调用它；单独跑：
+让 git 通过 gh 拿 GitHub 凭据，并且只用 SSH 登录时也不卡住（NixOS 与各 FHS 发行版通用，免 sudo）。`./install-user.sh` 第 3 步会调用它；单独跑：
 
 ```bash
 ./git-auth/install.sh          # 写入凭据助手、把 hosts.yml 收紧到 600；token 存放的问题只提示
@@ -42,4 +42,4 @@ DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent gh auth login -h github.com -p h
 
 提示里的 `gh auth logout` 会先查 `gh auth logout --help` 有没有 `--no-revoke` 再决定带不带：Ubuntu 源的 gh 2.46.0 的 logout 帮助未列出这个选项，脚本会省略它。
 
-没装 gh 时写入模式不报错，但会说清 gh 要从哪里装（NixOS 在 `ohmylinux.toml` 的 `packages.nix` 加 `"gh"`，Ubuntu `sudo apt install gh`）以及补装后重跑；`--check` 仍然返回 1。
+没装 gh 时写入模式不报错，但会说清 gh 要从哪里装（NixOS 在 `ohmylinux.toml` 的 `packages.nix` 加 `"gh"`，其他发行版由 `./bootstrap.sh` 按各自的包名装）以及补装后重跑；`--check` 仍然返回 1。

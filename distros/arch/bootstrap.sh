@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2154
-# 由 bootstrap.sh 在 Arch Linux 及衍生发行版上加载。按 ohmylinux.toml 决定装什么。
+# 由 bootstrap.sh 在 Arch Linux 及衍生发行版上加载。按 ohmylinux.toml 决定装什么。没有完整测试，仅作示范（见 distros/README.md）。
 
 # shellcheck source=../common.sh
 source "$REPO/distros/common.sh"

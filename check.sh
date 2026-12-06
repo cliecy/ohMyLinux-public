@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 提交前自检：shell 静态检查、Python 语法、Nix 语法、断链与大文件、隐私/密钥扫描。
-# 不改动任何文件；Kubuntu 与 NixOS 通用。
+# 不改动任何文件；NixOS 与各 FHS 发行版通用。
 #   ./check.sh                 检查全部已跟踪文件
 #   ./check.sh --staged        只检查暂存区（pre-commit 钩子用）
 #   ./check.sh --install-hook  安装 .git/hooks/pre-commit（幂等）

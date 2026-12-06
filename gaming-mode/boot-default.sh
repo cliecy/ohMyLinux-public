@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 设置开机默认进哪个会话（Kubuntu / NixOS 通用，需要 sudo）。
+# 设置开机默认进哪个会话（NixOS 与各 FHS 发行版通用，需要 sudo）。
 #   ./boot-default.sh gaming    开机自动登录 Steam Gaming Mode（不用输密码）
 #   ./boot-default.sh desktop   恢复原样：开机停在 SDDM 登录界面
 #   ./boot-default.sh status    查看当前设置

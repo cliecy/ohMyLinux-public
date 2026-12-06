@@ -6,11 +6,11 @@
 ./install.sh     # 不需要 sudo，可重复运行
 ```
 
-`./install-user.sh` 会自动调用它。配置以**软链接**指回仓库，直接改 `~/.config/hypr` 等处即可。被替换的原有文件移到 `~/.local/state/ohMyLinux/backup-<时间>/`。Kubuntu 下缺包时会列出 `apt install` 命令；NixOS 下系统依赖与面板的 Python 环境由 `nixos/modules/desktop.nix` 提供。
+`./install-user.sh` 会自动调用它。配置以**软链接**指回仓库，直接改 `~/.config/hypr` 等处即可。被替换的原有文件移到 `~/.local/state/ohMyLinux/backup-<时间>/`。缺依赖时会列出缺的命令，其他发行版运行 `./bootstrap.sh` 按各自的包名装齐；NixOS 下系统依赖与面板的 Python 环境由 `nixos/modules/desktop.nix` 提供。
 
 ## Lua 配置
 
-配置用 Lua 编写（Hyprland 0.56 起优先读取 `hyprland.lua`，0.57 起只认 Lua），需要 Ubuntu 26.10+ 或 NixOS 26.11+。`hyprland.lua` 依次加载 `conf/` 下的模块，修改任一文件都会自动重载。`hypridle.conf`、`hyprlock.conf` 属于各自程序，仍是 hyprlang 格式。
+配置用 Lua 编写（Hyprland 0.56 起优先读取 `hyprland.lua`，0.57 起只认 Lua），需要 NixOS 26.11+；其他发行版要能装到 Hyprland 0.56 以上（Ubuntu 26.10+，Arch 滚动更新，Fedora 用 `sdegler/hyprland` COPR）。`hyprland.lua` 依次加载 `conf/` 下的模块，修改任一文件都会自动重载。`hypridle.conf`、`hyprlock.conf` 属于各自程序，仍是 hyprlang 格式。
 
 - 检查语法和选项：`Hyprland --verify-config -c ~/.config/hypr/hyprland.lua`
 - `exec-once` 换成了 `conf/autostart.lua` 里的 `hl.on("hyprland.start", ...)`，重载配置不会重复启动。
@@ -87,7 +87,7 @@ Super+K 列出全部快捷键。下面只介绍与常见配置不同的部分。
 - 厂商专有输入码：个别厂商的屏（如部分 LG 机型）读不回当前输入源、只认专有码（I2C 地址 0x50、VCP 0xF4）再补标准 MCCS 0x60。脚本默认只发标准 MCCS 0x60，如果你的屏需要专有码，在 `hypr-ddc` 的 `send_input` 里给自己的显示器补上那段序列即可。
 - 不响应 DDC/CI 的屏会被标为不可控：亮度、音量、输入源都跳过它，面板里只保留「在本机关闭」。
 - 「切回本机」不管 DDC 成不成功都会把屏在 Hyprland 里重新打开，不会出现关掉后再也打不开的情况。
-- 需要 `ddcutil`，且当前用户能读写 `/dev/i2c-*`（安装流程会加载 `i2c-dev`；读写权限在 Kubuntu 上由 ddcutil 软件包的 udev 规则提供，NixOS 上由 `hardware.i2c` 提供）。NVIDIA 的接口在 sysfs 里查不到 I2C 总线，脚本会改用 `ddcutil detect` 匹配。
+- 需要 `ddcutil`，且当前用户能读写 `/dev/i2c-*`（安装流程会加载 `i2c-dev`；读写权限在其他发行版上由 ddcutil 软件包的 udev 规则提供，NixOS 上由 `hardware.i2c` 提供）。NVIDIA 的接口在 sysfs 里查不到 I2C 总线，脚本会改用 `ddcutil detect` 匹配。
 
 ### 跨显卡（显示器分接在两张显卡上）
 

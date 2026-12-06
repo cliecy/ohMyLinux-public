@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KDE Plasma 6 的用户层配置（Kubuntu 与 NixOS 通用，免 sudo，可重复运行）：
+# KDE Plasma 6 的用户层配置（NixOS 与各 FHS 发行版通用，免 sudo，可重复运行）：
 #   1. KWin Wayland 输入法用 Fcitx 5；XWayland 程序靠 environment.d 里的 XMODIFIERS
 #   2. 鼠标侧键在 KDE 里的功能（仅 ohmylinux.toml 里 features.mouse_buttons = true 时；
 #      侧键本身由 keyd 改成 Super+Tab / Super，见 mouse-buttons/）

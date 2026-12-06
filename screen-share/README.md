@@ -1,6 +1,6 @@
 # screen-share
 
-让 Chrome、Zoom 等程序在 Hyprland 和 KDE Plasma 里都能稳定共享屏幕（Kubuntu 与 NixOS 通用）。`./install-user.sh` 第 6 步会调用它；共享屏幕出问题时先跑检查：
+让 Chrome、Zoom 等程序在 Hyprland 和 KDE Plasma 里都能稳定共享屏幕（NixOS 与各 FHS 发行版通用）。`./install-user.sh` 第 6 步会调用它；共享屏幕出问题时先跑检查：
 
 ```bash
 ./screen-share/install.sh          # 链接配置，免 sudo

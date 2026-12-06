@@ -1,13 +1,13 @@
 # kde
 
-KDE Plasma 6 的用户层配置（Kubuntu 与 NixOS 通用，免 sudo）。`./install-user.sh` 第 6 步会调用它；只改 KDE 时单独跑：
+KDE Plasma 6 的用户层配置（NixOS 与各 FHS 发行版通用，免 sudo）。`./install-user.sh` 第 6 步会调用它；只改 KDE 时单独跑：
 
 ```bash
 ./kde/install.sh          # 写入，KDE 正在运行时立即生效
 ./kde/install.sh --check  # 只检查，不改；有问题退出码为 1
 ```
 
-系统层（SDDM、Plasma 6、KWallet PAM、KDE 应用）在 `nixos/modules/desktop.nix`；Kubuntu 上由 `kubuntu-desktop` 提供。
+系统层（SDDM、Plasma 6、KWallet PAM、KDE 应用）在 `nixos/modules/desktop.nix`；其他发行版用各自的 Plasma 6 软件包（如 Kubuntu 的 `kubuntu-desktop`）。
 
 ## 管哪些东西
 

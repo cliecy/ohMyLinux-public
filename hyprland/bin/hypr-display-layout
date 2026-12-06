@@ -39,7 +39,7 @@ if ! command -v nwg-displays >/dev/null; then
   if [[ -e /etc/NIXOS ]]; then
     notify-send "显示器排布" "缺少 nwg-displays（见 nixos/modules/desktop.nix）"
   else
-    notify-send "显示器排布" "没装 nwg-displays：sudo apt install nwg-displays"
+    notify-send "显示器排布" "没装 nwg-displays，先装上它（./bootstrap.sh 会装）"
   fi
   exit 1
 fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 屏幕共享的用户层修补（Kubuntu 与 NixOS 通用，免 sudo，可重复运行），原因见 README.md：
+# 屏幕共享的用户层修补（NixOS 与各 FHS 发行版通用，免 sudo，可重复运行），原因见 README.md：
 #   1. 关掉 PipeWire 的 X11 提示音模块：它会在注销时把 PipeWire 整个弄崩
 #   2. xdg-desktop-portal-hyprland 跟着 PipeWire 重启：它自己不会重连
 #   ./screen-share/install.sh          链接配置（PipeWire 部分重新登录或重启 PipeWire 后生效）

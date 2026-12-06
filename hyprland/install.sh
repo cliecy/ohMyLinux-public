@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hyprland 桌面（与 KDE Plasma 共存）的用户级配置（Kubuntu 与 NixOS 通用）。
+# Hyprland 桌面（与 KDE Plasma 共存）的用户级配置（NixOS 与各 FHS 发行版通用）。
 #   ./install.sh    把本目录的配置链接到 ~/.config 和 ~/.local/bin；可重复运行，不需要 sudo。
 # 配置是软链接，改 ~/.config/hypr 等处就等于改这个仓库，提交即可。
 # 被替换掉的原有文件会移到 ~/.local/state/ohMyLinux/backup-<时间>/，不会删除。
@@ -32,40 +32,24 @@ link() {
 }
 
 echo "==> 检查依赖"
-if [[ -e /etc/NIXOS ]]; then
-  declare -A PKG=(
-    [Hyprland]=hyprland [waybar]=waybar [swaync]=swaynotificationcenter [fuzzel]=fuzzel [wofi]=wofi
-    [hypridle]=hypridle [hyprlock]=hyprlock [hyprsunset]=hyprsunset [hyprpicker]=hyprpicker
-    [grim]=grim [slurp]=slurp [wl-copy]=wl-clipboard [cliphist]=cliphist [jq]=jq
-    [swayosd-server]=swayosd [swaybg]=swaybg [swappy]=swappy
-    [fcitx5]=fcitx5 [fcitx5-remote]=fcitx5 [socat]=socat
-    [wpctl]=wireplumber [pactl]=pulseaudio
-    [notify-send]=libnotify [xdpyinfo]=xdpyinfo [flock]=util-linux [ddcutil]=ddcutil [dconf]=dconf
-  )
-else
-  declare -A PKG=(
-    [Hyprland]=hyprland [waybar]=waybar [swaync]=sway-notification-center [fuzzel]=fuzzel [wofi]=wofi
-    [hypridle]=hypridle [hyprlock]=hyprlock [hyprsunset]=hyprsunset [hyprpicker]=hyprpicker
-    [grim]=grim [slurp]=slurp [wl-copy]=wl-clipboard [cliphist]=cliphist [jq]=jq
-    [swayosd-server]=swayosd [swaybg]=swaybg [swappy]=swappy
-    [fcitx5]=fcitx5 [fcitx5-remote]=fcitx5 [socat]=socat
-    [wpctl]=wireplumber [pactl]=pulseaudio-utils
-    [notify-send]=libnotify-bin [xdpyinfo]=x11-utils [flock]=util-linux [ddcutil]=ddcutil [dconf]=dconf-cli
-  )
-fi
+NEEDED=(
+  Hyprland waybar swaync fuzzel wofi hypridle hyprlock hyprsunset hyprpicker
+  grim slurp wl-copy cliphist jq swayosd-server swaybg swappy
+  fcitx5 fcitx5-remote socat wpctl pactl notify-send xdpyinfo flock ddcutil dconf
+)
 missing=()
-for c in "${!PKG[@]}"; do command -v "$c" >/dev/null || missing+=("${PKG[$c]}"); done
-command -v qdbus6 >/dev/null || command -v qdbus >/dev/null || missing+=(qdbus-qt6)
+for c in "${NEEDED[@]}"; do command -v "$c" >/dev/null || missing+=("$c"); done
+command -v qdbus6 >/dev/null || command -v qdbus >/dev/null || missing+=(qdbus6)
 [[ -x /run/current-system/sw/libexec/hyprpolkitagent || -x /usr/libexec/hyprpolkitagent ]] || missing+=(hyprpolkitagent)
 PY_CHECK=python3
 [[ -x /etc/ohmylinux/hyprpanel-python ]] && PY_CHECK=/etc/ohmylinux/hyprpanel-python
-"$PY_CHECK" -c 'import gi; gi.require_version("GtkLayerShell", "0.1")' 2>/dev/null || missing+=(python3-gi gir1.2-gtklayershell-0.1)
+"$PY_CHECK" -c 'import gi; gi.require_version("GtkLayerShell", "0.1")' 2>/dev/null || missing+=("Python GtkLayerShell 绑定")
 if ((${#missing[@]})); then
-  echo "缺少以下软件包，配置照样会装好，但相应功能用不了："
+  echo "缺少这些命令或组件，配置照样会装好，但相应功能用不了：${missing[*]}"
   if [[ -e /etc/NIXOS ]]; then
-    echo "  请检查 nixos/modules/desktop.nix 并运行 ohmylinux-rebuild（缺少：${missing[*]}）"
+    echo "  请检查 nixos/modules/desktop.nix 并运行 ohmylinux-rebuild"
   else
-    echo "  sudo apt install ${missing[*]}"
+    echo "  运行 ./bootstrap.sh 按发行版装齐（各发行版的包名见 distros/<发行版>/bootstrap.sh）"
   fi
 fi
 # 配置是 Lua 版（hyprland.lua），Hyprland 0.56 起才认；更老的版本找不到 hyprland.conf 会自己生成一份默认配置
@@ -73,7 +57,7 @@ if command -v Hyprland >/dev/null; then
   hypr_ver=$(Hyprland --version 2>/dev/null | sed -nE '1s/^Hyprland ([0-9]+)\.([0-9]+).*/\1 \2/p')
   if [[ -n $hypr_ver ]] && read -r hv_major hv_minor <<<"$hypr_ver" && (( hv_major == 0 && hv_minor < 56 )); then
     echo "警告：Hyprland 是 0.$hv_minor，本仓库的配置是 Lua 版（hyprland.lua），需要 0.56 以上；" >&2
-    echo "      Ubuntu 需 26.10 及以后，NixOS 需 26.11 及以后（先运行 ohmylinux-rebuild）" >&2
+    echo "      NixOS 需 26.11 及以后（先运行 ohmylinux-rebuild）；Ubuntu 需 26.10 及以后，Arch 更新到最新，Fedora 用 ./bootstrap.sh 启用的 sdegler/hyprland 源" >&2
   fi
 fi
 

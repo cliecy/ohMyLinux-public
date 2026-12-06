@@ -42,6 +42,6 @@ hl.env("DCONF_PROFILE", (os.getenv("XDG_CONFIG_HOME") or (lib.home .. "/.config"
 -- SSH agent: same gcr-ssh-agent socket the KDE session uses
 hl.env("SSH_AUTH_SOCK", lib.runtime .. "/gcr/ssh")
 
--- 显卡专用环境变量（NixOS 下由 gpu.nix 软链接到 /etc/ohmylinux/hypr-gpu.lua，Kubuntu 下由 install.sh 生成：
+-- 显卡专用环境变量（NixOS 下由 gpu.nix 软链接到 /etc/ohmylinux/hypr-gpu.lua，其他发行版由 install.sh 生成：
 -- 纯 NVIDIA 独显直连时写入 LIBVA_DRIVER_NAME / __GLX_VENDOR_LIBRARY_NAME / NVD_BACKEND，其他情况为空）
 lib.load_lua(lib.state .. "/gpu.lua")

@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2154
-# 由 bootstrap.sh 在 Kubuntu / Ubuntu 上加载。
+# 由 bootstrap.sh 在 Ubuntu / Kubuntu 及其他 Debian 系发行版上加载。没有完整测试，仅作示范（见 distros/README.md）。
 install_available_apt() {
   local label="$1"; shift
   local avail=() skipped=() pkg

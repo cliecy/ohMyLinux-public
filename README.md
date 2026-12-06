@@ -1,6 +1,8 @@
 # ohMyLinux
 
-一套 **Hyprland + KDE Plasma 6 双桌面共存** 的 Linux 桌面配置，采用**三层解耦架构**（NixOS 声明式系统层作为第一公民标杆 + 发行版无关的用户层与通用系统规则 + 可插拔 FHS 发行版适配层 `distros/`，当前内置 `ubuntu`，未来可按需扩展 Fedora / Arch），脚本运行时自动识别系统。
+一套 **Hyprland + KDE Plasma 6 双桌面共存** 的 Linux 桌面配置，采用**三层解耦架构**（NixOS 声明式系统层作为第一公民标杆 + 发行版无关的用户层与通用系统规则 + 可插拔 FHS 发行版适配层 `distros/`，内置平级的 `ubuntu`、`arch`、`fedora`），脚本运行时自动识别系统。
+
+> NixOS 以外的 Ubuntu / Kubuntu、Arch、Fedora 三个适配是平级的兼容层，**没有完整测试，仅作示范**（见 [`distros/README.md`](distros/README.md)），用之前先跑 `./bootstrap.sh --dry-run`。
 
 - **默认只装桌面本身**：Hyprland + Waybar + 通知中心 + 弹出面板 + 快捷键脚本、zsh + powerlevel10k、中文字体和 fcitx5 中文输入法。不预装任何第三方应用。
 - **其余都由你选**：浏览器、终端、输入法引擎、游戏模式、额外软件……写在一份本地配置 `ohmylinux.toml` 里，不进 Git。
@@ -12,14 +14,14 @@
 
 在仓库目录里打开 Claude Code、Codex 等 AI 编程助手，对它说「帮我用这个仓库配置电脑」。它会按 [`AGENTS.md`](AGENTS.md) 的流程先探测硬件，再逐项问你的选择，生成 `ohmylinux.toml` 给你确认，然后执行安装。
 
-**还没装 Linux？** 在你现在用的电脑（Windows / macOS 都行）上克隆或下载本仓库，在仓库目录里打开 AI 助手，说「我要从零装 Linux」。它会带你选系统、做启动 U 盘、装好基础系统，再到新电脑上接着配置。需要 **Kubuntu 26.10+ 或 NixOS 26.11+**。
+**还没装 Linux？** 在你现在用的电脑（Windows / macOS 都行）上克隆或下载本仓库，在仓库目录里打开 AI 助手，说「我要从零装 Linux」。它会带你选系统、做启动 U 盘、装好基础系统，再到新电脑上接着配置。推荐 **NixOS 26.11+**；也可以用 Kubuntu / Ubuntu 26.10+、Arch 或 Fedora（示范性质）。
 
 AI 助手会把这台机器的特殊情况和手动调整记在本机笔记 `ohmylinux.notes.md` 里（不进 Git，模板见 `ohmylinux.notes.example.md`），重装或换个助手时可以接着用。
 
 ### 手动安装
 
 ```bash
-sudo apt install -y git     # Kubuntu 新系统可能没带 git；NixOS 用 nix-shell -p git
+# 先装好 git：NixOS 用 nix-shell -p git；Ubuntu 用 sudo apt install git；Arch 用 sudo pacman -S git；Fedora 用 sudo dnf install git
 git clone https://github.com/cliecy/ohMyLinux-public.git ~/ohMyLinux
 cd ~/ohMyLinux
 cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文件就按默认值做最小安装
@@ -35,7 +37,7 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 
 | 分组 | 内容 |
 |---|---|
-| `[system]` | 时区、界面语言（仅 NixOS；Kubuntu 沿用装系统时的设置） |
+| `[system]` | 时区、界面语言（仅 NixOS；其他发行版沿用装系统时的设置） |
 | `[desktop]` | Hyprland 快捷键打开的终端、浏览器、文件管理器、编辑器（留空自动选） |
 | `[input]` | 雾凇拼音 rime-ice、微信输入法 WeTypeX、日语 Mozc、万象语言模型 |
 | `[features]` | Steam 游戏模式、鼠标侧键、局域网唤醒、SSH 服务端、Tailscale、ZeroTier、Podman/libvirt |
@@ -49,7 +51,7 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 
 | 操作 | 命令 |
 |---|---|
-| 从头一键安装（Kubuntu / NixOS 通用） | `oml bootstrap`（参数同 `./bootstrap.sh`，加 sudo） |
+| 从头一键安装（NixOS 与各发行版通用） | `oml bootstrap`（参数同 `./bootstrap.sh`，加 sudo） |
 | 只刷新用户层软链接与配置（免 sudo） | `oml user` |
 | 按 `[input]` 重新生成输入法组 | `oml user --refresh-fcitx5` |
 | 单独装一个模块 | `oml install <模块>`，如 `oml install kde --check`；`oml install` 列出全部 |

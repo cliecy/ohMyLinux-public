@@ -59,8 +59,10 @@ if [[ "${1:-}" == "--uninstall" ]]; then
   exit 0
 fi
 
-for c in /usr/games/gamescope /usr/games/steam; do
-  [[ -x "$c" ]] || { echo "缺少 $c，先运行：sudo apt install steam-installer gamescope" >&2; exit 1; }
+# Ubuntu 把 gamescope 和 steam 装在 /usr/games，其他发行版在 /usr/bin
+for c in gamescope steam; do
+  [[ -x /usr/games/$c ]] || command -v "$c" >/dev/null \
+    || { echo "缺少 $c：在 ohmylinux.toml 里设 features.gaming = true 后重跑 ./bootstrap.sh" >&2; exit 1; }
 done
 
 for f in "${SYSTEM_FILES[@]}"; do
@@ -75,7 +77,7 @@ systemctl --user daemon-reload
 
 if ! command -v mangoapp >/dev/null; then
   echo
-  echo "可选：sudo apt install mangoapp   # 让 Steam 快捷菜单里的性能叠加层可用（Ubuntu 的 mangohud 包不带它）"
+  echo "可选：装上 mangoapp，Steam 快捷菜单里的性能叠加层才能用（Arch、Fedora 的 mangohud 包自带；Ubuntu 要另装 mangoapp 包）"
 fi
 echo
 echo "完成。注销后在 SDDM 的会话列表里选 「Steam Gaming Mode」。"

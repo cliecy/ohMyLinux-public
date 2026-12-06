@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# git 通过 gh 拿 GitHub 凭据，只用 SSH 登录时也不卡住（Kubuntu 与 NixOS 通用，免 sudo，可重复运行）：
+# git 通过 gh 拿 GitHub 凭据，只用 SSH 登录时也不卡住（NixOS 与各 FHS 发行版通用，免 sudo，可重复运行）：
 #   1. ~/.gitconfig 里 github.com / gist.github.com 的凭据助手写成 `!gh auth git-credential`，按名字找 gh。
 #      不用 `gh auth setup-git`：它写的是 gh 的绝对路径，NixOS 上带版本号，gh 升级并垃圾回收后就失效
 #   2. 检查 gh 的 token 是否存在 KWallet 里：钱包没解锁时（只用 SSH 登录、没进桌面），gh 和调用它的
@@ -53,7 +53,7 @@ if ! command -v gh >/dev/null; then
   if [[ -e /etc/NIXOS ]]; then
     echo "  NixOS：在 ohmylinux.toml 的 [packages] nix 中加入 \"gh\"，跑一次 ./bootstrap.sh 或 ohmylinux-rebuild" >&2
   else
-    echo "  Ubuntu/Kubuntu：sudo apt install gh（./bootstrap.sh 会装），装好后重跑 ./install-user.sh" >&2
+    echo "  其他发行版：./bootstrap.sh 会装（Ubuntu、Fedora 的包名是 gh，Arch 是 github-cli），装好后重跑 ./install-user.sh" >&2
   fi
   [[ $MODE == check ]] && exit 1
   exit 0

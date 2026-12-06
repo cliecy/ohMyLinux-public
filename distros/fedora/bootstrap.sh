@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2154
-# 由 bootstrap.sh 在 Fedora 及衍生发行版上加载。按 ohmylinux.toml 决定装什么。
+# 由 bootstrap.sh 在 Fedora 及衍生发行版上加载。按 ohmylinux.toml 决定装什么。没有完整测试，仅作示范（见 distros/README.md）。
 
 # shellcheck source=../common.sh
 source "$REPO/distros/common.sh"
@@ -29,7 +29,8 @@ bootstrap_distro() {
 
   echo "=== [1/6] 准备 Fedora 软件源与 COPR ==="
   run_cmd sudo dnf install -y dnf5-plugins || true
-  local -a coprs=(solopasha/hyprland)
+  # Fedora 官方源没有 Hyprland；solopasha/hyprland 停在 0.49（只到 Fedora 41），改用仍在维护的 sdegler/hyprland
+  local -a coprs=(sdegler/hyprland)
   cfg_true features.mouse_buttons && coprs+=(alternateved/keyd)
   [[ "$(cfg_get desktop.terminal)" == "ghostty" ]] && coprs+=(scottames/ghostty)
   local copr

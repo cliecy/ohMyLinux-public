@@ -206,7 +206,7 @@ if [[ -e /etc/NIXOS ]]; then
     | xargs -0r sed -i '1s|^#! */bin/bash|#!/usr/bin/env bash|' || true
 fi
 
-# 生成跨 Kubuntu / NixOS 通用的命令入口（对路径使用 printf %q 转义防命令注入）
+# 生成跨 NixOS 与各 FHS 发行版通用的命令入口（对路径使用 printf %q 转义防命令注入）
 # NixOS 下通过 steam-run 提供完整 FHS；若为带 chrome-sandbox 的绿色 Electron 包，
 # 在 steam-run (bwrap) 容器内需加 --no-sandbox 避免非 root SUID helper 校验失败。
 DST_Q="$(printf '%q' "$DST")"

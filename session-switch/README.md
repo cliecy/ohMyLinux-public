@@ -27,7 +27,7 @@ Gaming Mode 里 Steam 的「切换到桌面」直接回到 Hyprland。
 
 ## 安装
 
-`./bootstrap.sh` 会自动安装（NixOS 上由 `nixos/modules/gaming-and-sessions.nix` 提供）。在 Kubuntu 上也可以单独运行：
+`./bootstrap.sh` 会自动安装（NixOS 上由 `nixos/modules/gaming-and-sessions.nix` 提供）。在其他发行版上也可以单独运行：
 
 ```bash
 ./session-switch/install.sh
@@ -40,7 +40,7 @@ Gaming Mode 里 Steam 的「切换到桌面」直接回到 Hyprland。
   `ohmylinux-session-switch hyprland|kde|gaming` 这三条命令
 - 注释掉 `/etc/sddm.conf` 里 `[Autologin]` 下的 `Session=` 行（原文件备份为 `.ohmylinux-bak`）。
   `/etc/sddm.conf` 优先级高于 `sddm.conf.d/`，不注释的话一次性配置里的会话会被盖成 plasma；
-  `20-kubuntu.conf` 里本来就有同样的默认值，所以不影响原有行为
+  Kubuntu 的 `20-kubuntu.conf` 里本来就有同样的默认值，所以不影响原有行为
 
 Hyprland 那边的快捷键和 `hypr-session-switch` 由 `hyprland/install.sh` 负责。
 

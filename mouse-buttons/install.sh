@@ -86,12 +86,8 @@ if [[ -e /etc/NIXOS ]]; then
     exit 1
   fi
 elif ! command -v keyd >/dev/null 2>&1 && ! command -v keyd.rvaiya >/dev/null 2>&1; then
-  if command -v apt-get >/dev/null 2>&1; then
-    sudo apt-get install -y keyd
-  else
-    echo "缺少 keyd，请先使用当前发行版的包管理器安装 keyd 后重跑本脚本。" >&2
-    exit 1
-  fi
+  echo "缺少 keyd：在 ohmylinux.toml 里设 features.mouse_buttons = true 后重跑 ./bootstrap.sh（会按发行版装好）" >&2
+  exit 1
 fi
 
 tmp="$(mktemp)"
