@@ -8,6 +8,14 @@
 - **其余都由你选**：浏览器、终端、输入法引擎、游戏模式、额外软件……写在一份本地配置 `ohmylinux.toml` 里，不进 Git。
 - **硬件自适应**：用户名、主机名、CPU、显卡拓扑（AMD / NVIDIA / Intel / 双显卡）、侧键鼠标都在安装时自动探测，显示器默认自动排布，不写死任何机器信息。
 
+<!-- 截图：放到 docs/ 下后取消注释
+![Hyprland 桌面](docs/screenshot-hyprland.png)
+-->
+
+> **English:** A dual-desktop (Hyprland + KDE Plasma 6) Linux setup. NixOS is the primary target; Ubuntu 26.10+, Arch and Fedora adapters are experimental. Install: clone, optionally `cp ohmylinux.example.toml ohmylinux.toml`, run `./bootstrap.sh --dry-run`, then `./bootstrap.sh`. Or open an AI coding agent in the repo and ask it to set up your machine (it follows [`AGENTS.md`](AGENTS.md)). Docs are in Chinese.
+
+**三分钟了解：** 看下面「安装」→ 装完读「第一次进入 Hyprland」→ 日常改动查「`oml`」。
+
 ## 安装
 
 ### 推荐：让 AI Agent 带你装
@@ -29,7 +37,27 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 ./bootstrap.sh
 ```
 
-装完注销，在登录界面选 Hyprland 或 Plasma。NixOS 从 Live ISO 全新安装见 [nixos/INSTALL.md](nixos/INSTALL.md)。
+`bootstrap.sh` 要以**普通用户**运行（需要提权的地方脚本自己调用 sudo），可以重复运行，已完成的步骤会跳过。
+
+装完注销，在登录界面选 Hyprland 或 Plasma（装了 NVIDIA 驱动的先重启）。NixOS 从 Live ISO 全新安装见 [nixos/INSTALL.md](nixos/INSTALL.md)。出问题先跑 `./oml doctor` 看哪项检查不过。
+
+## 第一次进入 Hyprland
+
+Hyprland 是平铺式桌面，没有开始菜单，靠快捷键操作。Super 就是 Windows 键。记住下面几个就能用起来，其余的按 **Super+K** 随时查：
+
+| 按键 | 作用 |
+|---|---|
+| Super+K | 列出全部快捷键（可搜索） |
+| Super+Space | 打开应用启动器 |
+| Super+Return | 打开终端 |
+| Super+W | 关闭当前窗口 |
+| Super+数字 / Super+Shift+数字 | 切换工作区 / 把窗口送到该工作区 |
+| Super+T / Super+F | 当前窗口切换浮动 / 全屏 |
+| Super+A | 控制中心：Wi-Fi、蓝牙、音量 |
+| Super+Esc | 电源面板：锁屏、注销、关机，以及切到 KDE |
+| Print | 框选截图 |
+
+不习惯平铺桌面的话，注销后在登录界面选 Plasma 就是普通的 KDE 桌面，两个桌面共用同一套输入法和终端配置。更多用法（多屏工作区、面板、显示器控制）见 [`hyprland/README.md`](hyprland/README.md)。
 
 ## `ohmylinux.toml` 能选什么
 
@@ -41,13 +69,13 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 | `[desktop]` | Hyprland 快捷键打开的终端、浏览器、文件管理器、编辑器（留空自动选） |
 | `[input]` | 雾凇拼音 rime-ice、微信输入法 WeTypeX、日语 Mozc、万象语言模型 |
 | `[features]` | Steam 游戏模式、鼠标侧键、局域网唤醒、SSH 服务端、Tailscale、ZeroTier、Podman/libvirt |
-| `[packages]` | 额外软件：`nix`（nixpkgs 属性名）、`apt`（Ubuntu 包名）、`flatpak`（Flathub ID） |
+| `[packages]` | 额外软件：`nix`（nixpkgs 属性名）、`apt`（Ubuntu 包名）、`pacman`（Arch 包名）、`dnf`（Fedora 包名）、`flatpak`（Flathub ID，所有系统通用） |
 
 改完重跑 `./bootstrap.sh`（幂等）即可生效，NixOS 上也可以直接用 `ohmylinux-rebuild`。
 
 ## 日常命令：`oml`
 
-仓库根目录的 `oml` 是所有脚本的统一入口（`./install-user.sh` 会把它链接到 `~/.local/bin/oml`）。运行 `oml` 看全部命令，`oml help <命令>` 看详细说明。它只做分发，各模块脚本照样可以直接跑。
+仓库根目录的 `oml` 是所有脚本的统一入口（`./install-user.sh` 会把它链接到 `~/.local/bin/oml`；装好之前在仓库目录里用 `./oml` 代替 `oml`）。运行 `oml` 看全部命令，`oml help <命令>` 看详细说明。它只做分发，各模块脚本照样可以直接跑。
 
 | 操作 | 命令 |
 |---|---|
@@ -84,6 +112,7 @@ cp ohmylinux.example.toml ohmylinux.toml   # 按注释修改；不建这个文�
 - [`nixos/`](nixos/INSTALL.md)：NixOS 声明式系统模块（第一公民 / 功能上限标杆）。
 - [`distros/`](distros/README.md)：可插拔 FHS 发行版系统层适配（已内置 `ubuntu/`、`arch/`、`fedora/`）。
 - `system/`：硬件无关的通用 `/etc` 规则（zram、sysctl、powercap udev、sshd 加固），供各 FHS 发行版复用。
+- `scripts/`、`tests/`：安装脚本内部调用的辅助程序和维护用的回归测试，使用时不用管。
 - `extras/`：可选脚本，安装不依赖它们。`backup.sh` 把本机配置和软件清单备份到仓库外的目录（默认 `~/ohmylinux-backup`）；`pack-usb.sh` 把仓库连同 `ohmylinux.toml` 和本机笔记打成离线包，方便拷进 U 盘。
 
 ## 想把它变成自己的配置仓库

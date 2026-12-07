@@ -100,7 +100,7 @@ cmd_help() {
     bootstrap) cat <<EOF
 ${B}oml bootstrap${N} [选项]   → ./bootstrap.sh
 新电脑上从头恢复整个环境：系统设置、装包、用户层配置。可重复运行，已完成的步骤会跳过。
-Ubuntu 和 NixOS 都用它，脚本自己识别系统；装什么由 ohmylinux.toml 决定。
+NixOS、Ubuntu、Arch、Fedora 都用它，脚本自己识别系统；装什么由 ohmylinux.toml 决定。
 
 EOF
       "$REPO/bootstrap.sh" --help ;;
